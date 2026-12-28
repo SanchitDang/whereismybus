@@ -312,6 +312,9 @@ struct TripStop {
     /// When the bus gets here, or leaves if it starts or waits here. `None`
     /// means that only the schedule is known.
     estimated_time: Option<DateTime<Tz>>,
+    /// When the bus gets here, for a stop where it then waits. `None` elsewhere,
+    /// and once it may be here.
+    estimated_arrival: Option<DateTime<Tz>>,
     estimate_source: Option<Source>,
     status: CallStatus,
     can_board: bool,
@@ -399,12 +402,21 @@ pub async fn trip(
                     Outlook::Estimated(estimate) => Some(estimate),
                     Outlook::ScheduleOnly | Outlook::Passed | Outlook::Canceled => None,
                 };
+                let waits = stop_time.departure > stop_time.arrival;
+                let arrival = Visit::new(trip, service_date, index)
+                    .filter(|_| waits && estimate.is_some())
+                    .map(|visit| estimator.outlook(&visit, Moment::Arrival));
+                let estimated_arrival = match arrival {
+                    Some(Outlook::Estimated(arrival)) if arrival.time > now => Some(arrival.time),
+                    _ => None,
+                };
                 Some(TripStop {
                     stop: schedule.stop(&stop_time.stop_id)?.into(),
                     sequence: stop_time.sequence,
                     scheduled_arrival: stop_time.arrival.on(service_date),
                     scheduled_departure: stop_time.departure.on(service_date),
                     estimated_time: estimate.map(|estimate| local(estimate.time)),
+                    estimated_arrival: estimated_arrival.map(local),
                     estimate_source: estimate.map(|estimate| estimate.source),
                     status: CallStatus::new(outlook, now),
                     can_board: stop_time.can_board,

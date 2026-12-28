@@ -9,7 +9,16 @@ export const callAt = (stop: TripStop): Call => ({
   status: stop.status,
 });
 
-export const expectedAt = (stop: TripStop) => stop.estimatedTime ?? stop.scheduledArrival;
+/** Whether the bus is scheduled to stand here for a while. */
+export const waitsAt = (stop: TripStop) =>
+  Date.parse(stop.scheduledDeparture) > Date.parse(stop.scheduledArrival);
+
+/** When the bus gets to a stop, or leaves it if it waits there. */
+export const expectedAt = (stop: TripStop) => stop.estimatedTime ?? stop.scheduledDeparture;
+
+/** For someone getting off, who doesn't care when the bus leaves again. */
+export const arrivalAt = (stop: TripStop) =>
+  waitsAt(stop) ? (stop.estimatedArrival ?? stop.scheduledArrival) : expectedAt(stop);
 
 export const isLeft = (stop: TripStop) => stop.status !== 'departed' && stop.status !== 'canceled';
 

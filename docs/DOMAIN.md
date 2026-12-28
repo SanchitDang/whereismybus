@@ -70,4 +70,5 @@ MiWay can give a bus its next trip while it is still driving to the platform. It
 - To decide whether a bus has left, compare the predicted time with the bus's latest report, not with the clock. Treat it as gone when the time is more than a minute earlier, or five minutes if the bus was last seen at the stop.
 - Trip IDs may be missing or absent from the loaded schedule. One bad vehicle must not break the response.
 - Match predictions to stops by stop ID, not by sequence number. MiWay lists the long wait at Meadowvale GO as two calls, so from there on its sequence numbers run one ahead of the schedule's.
+- At a stop with a scheduled wait, arriving and leaving are different times. Compare a leaving time only with the scheduled departure, or a bus that waits as planned looks late.
 - Distrust predictions that leap at least 10 minutes ahead of the schedule between two stops. On December 28, 2026, one Route 90 bus came 26 to 29 minutes before such times. Use the bus's position instead. A bus that is simply late has no leap, because all its remaining stops are late together.

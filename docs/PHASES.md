@@ -112,7 +112,8 @@ This is the project's record of what is decided, done and next. Tick an item onl
 - [x] Notice when the phone is on a bus
 - [x] Say which of two facing stops a bus comes to
 - [x] Keep predictions after the wait at Meadowvale GO
-- [ ] Release, and check on a real iPhone during a real ride
+- [x] Release, checked on the real addresses
+- [ ] Check on a real iPhone during a real ride
 
 ## Open items
 

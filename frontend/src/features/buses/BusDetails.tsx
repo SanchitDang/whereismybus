@@ -3,9 +3,9 @@ import { useState } from 'react';
 import { MapLinks } from '../../components/MapLinks';
 import { PanelHeading } from '../../components/PanelHeading';
 import { StopSide } from '../../components/StopSide';
-import type { Journey, RouteStop, TripResponse, Vehicle } from '../../types/api';
+import type { Journey, RouteStop, TripResponse, TripStop, Vehicle } from '../../types/api';
 import { branchNames, busNumber, motionText, shortHeadsign } from '../../utils/live';
-import { isLeft, journeyOnBus, nextStop } from '../../utils/ride';
+import { isLeft, journeyOnBus, nextStop, waitsAt } from '../../utils/ride';
 import { formatAge, formatTime, lateness, minutesUntil } from '../../utils/time';
 import { StopList } from '../ride/StopList';
 
@@ -68,7 +68,7 @@ export function BusDetails(props: Props) {
           <span>Next stop</span>
           <strong>{next.name}</strong>
           <StopSide stopId={next.id} stops={stops} warn />
-          <ArrivalTime scheduled={next.scheduledArrival} estimated={next.estimatedTime} now={now} />
+          <ArrivalTime stop={next} now={now} />
         </div>
       )}
       {own && own.id !== next?.id && (
@@ -76,7 +76,7 @@ export function BusDetails(props: Props) {
           <span>{ownStopText(notes.get(own.id))}</span>
           <strong>{own.name}</strong>
           <StopSide stopId={own.id} stops={stops} warn />
-          <ArrivalTime scheduled={own.scheduledArrival} estimated={own.estimatedTime} now={now} />
+          <ArrivalTime stop={own} now={now} />
         </div>
       )}
       <p className="hint">
@@ -149,19 +149,27 @@ const ownStopText = (note: string | undefined) =>
       ? 'At your favourite stop'
       : `At your ${(note ?? 'saved').toLowerCase()} stop`;
 
-interface ArrivalProps {
-  scheduled: string;
-  estimated: string | null;
-  now: number;
-}
-
-function ArrivalTime({ scheduled, estimated, now }: ArrivalProps) {
-  if (estimated === null) return <span>Scheduled {formatTime(scheduled)}, no live time</span>;
+function ArrivalTime({ stop, now }: { stop: TripStop; now: number }) {
+  // The estimate for a stop with a wait is for leaving it.
+  const { scheduledDeparture: scheduled, estimatedTime: estimated } = stop;
+  const waits = waitsAt(stop);
+  if (estimated === null) {
+    return (
+      <span>
+        {waits ? 'Scheduled to leave at' : 'Scheduled'} {formatTime(scheduled)}, no live time
+      </span>
+    );
+  }
   const minutes = minutesUntil(estimated, now);
   const difference = lateness(scheduled, estimated);
   return (
     <span>
-      {minutes < 1 ? 'Due now' : `In ${minutes} min`}, estimated {formatTime(estimated)}
+      {waits
+        ? `Waits here, leaves ${minutes < 1 ? 'now' : `in ${minutes} min`}`
+        : minutes < 1
+          ? 'Due now'
+          : `In ${minutes} min`}
+      , estimated {formatTime(estimated)}
       {difference && (
         <>
           , <span className="late">{difference}</span>
