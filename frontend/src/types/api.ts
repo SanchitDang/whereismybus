@@ -127,8 +127,12 @@ export interface JourneysResponse {
 
 export interface TripStop extends StopSummary {
   scheduledArrival: string;
+  /** Later than the arrival where the bus waits. */
+  scheduledDeparture: string;
   /** `null` once the bus has left, and when only the schedule is known. */
   estimatedTime: string | null;
+  /** Only for a stop where the bus waits. `estimatedTime` is then when it leaves. */
+  estimatedArrival: string | null;
   estimateSource: EstimateSource | null;
   status: CallStatus;
 }

@@ -163,7 +163,9 @@ const tripStop = (id: string, name: string, clock: string): TripStop => ({
   id,
   name,
   scheduledArrival: `2026-12-24T${clock}:00-05:00`,
+  scheduledDeparture: `2026-12-24T${clock}:00-05:00`,
   estimatedTime: null,
+  estimatedArrival: null,
   estimateSource: null,
   status: 'scheduled',
 });

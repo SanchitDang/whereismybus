@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { NOON, gymRide, homeRide, trip } from '../test/fixtures';
 import type { Journey } from '../types/api';
-import { journeyOnBus, rideState } from './ride';
+import { arrivalAt, expectedAt, journeyOnBus, rideState } from './ride';
 
 const stays: Journey = { transfer: 'stay_onboard', rides: [homeRide(), gymRide()] };
 const changes: Journey = { transfer: 'change_buses', rides: [homeRide(), gymRide()] };
@@ -61,4 +61,18 @@ describe('journeyOnBus', () => {
     expect(journeyOnBus(now, next, '2208')?.transfer).toBe('stay_onboard');
     expect(journeyOnBus(now, null, '2208')).toBeNull();
   });
+});
+
+it('keeps arriving and leaving apart where a bus waits', () => {
+  const [stop] = trip('t1', 0).stops;
+  if (!stop) throw new Error('No stop');
+  const waiting = {
+    ...stop,
+    scheduledArrival: '2026-12-24T12:00:00-05:00',
+    scheduledDeparture: '2026-12-24T12:13:00-05:00',
+    estimatedTime: '2026-12-24T12:14:00-05:00',
+    estimatedArrival: '2026-12-24T12:01:00-05:00',
+  };
+  expect(expectedAt(waiting)).toContain('12:14');
+  expect(arrivalAt(waiting)).toContain('12:01');
 });

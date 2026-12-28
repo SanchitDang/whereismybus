@@ -1,6 +1,6 @@
 import type { RouteStop, TripStop } from '../../types/api';
 import { sideOf } from '../../utils/places';
-import { expectedAt, isLeft } from '../../utils/ride';
+import { expectedAt, isLeft, waitsAt } from '../../utils/ride';
 import { formatTime } from '../../utils/time';
 
 interface Props {
@@ -48,7 +48,10 @@ export function StopList({ tripStops, stops, nextId, notes, action, onSelect }: 
                 </span>
                 <span className="stop-list-time">
                   <time dateTime={expectedAt(stop)}>{formatTime(expectedAt(stop))}</time>
-                  <small>{stop.estimatedTime === null ? 'Scheduled' : 'Estimated'}</small>
+                  <small>
+                    {waitsAt(stop) && 'Leaves, '}
+                    {stop.estimatedTime === null ? 'scheduled' : 'estimated'}
+                  </small>
                 </span>
               </button>
             </li>

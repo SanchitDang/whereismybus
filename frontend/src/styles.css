@@ -933,7 +933,12 @@ fieldset .hint {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+.stop-list-time small::first-letter {
+  text-transform: uppercase;
+}
 .stop-list-time small {
+  /* ::first-letter needs a block. */
+  display: block;
   color: var(--muted);
   font-weight: 400;
 }

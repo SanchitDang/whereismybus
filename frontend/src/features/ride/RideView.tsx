@@ -3,7 +3,7 @@ import type { RouteStop, TripResponse } from '../../types/api';
 import type { ActiveRide, Position } from '../../types/ui';
 import { busNumber, shortHeadsign } from '../../utils/live';
 import { metersBetween } from '../../utils/places';
-import { type RideState, expectedAt } from '../../utils/ride';
+import { type RideState, arrivalAt, expectedAt, waitsAt } from '../../utils/ride';
 import { formatTime, minutesUntil } from '../../utils/time';
 import { expected, lastRide } from '../journeys/JourneyDetails';
 import { StopList } from './StopList';
@@ -37,7 +37,7 @@ export function RideView(props: Props) {
   const trip = trips[leg] ?? null;
   const final = lastRide(journey).alight;
   const finalStop = trips[journey.rides.length - 1]?.stops.find(({ id }) => id === final.stop.id);
-  const arrives = finalStop ? expectedAt(finalStop) : expected(final);
+  const arrives = finalStop ? arrivalAt(finalStop) : expected(final);
   const boardStop = trip?.stops.find(({ id }) => id === current.board.stop.id);
   const boards = boardStop ? expectedAt(boardStop) : expected(current.board);
   const vehicle = trip?.vehicle ?? null;
@@ -136,12 +136,16 @@ export function RideView(props: Props) {
           </p>
           {phase.next && (
             <p className="next-stop">
-              <span>{atNext ? 'You are at' : 'Next stop'}</span>
+              <span>
+                {atNext ? 'You are at' : 'Next stop'}
+                {waitsAt(phase.next) && ', where the bus waits'}
+              </span>
               <strong>{phase.next.name}</strong>
               <span>
+                {waitsAt(phase.next) && 'leaves '}
                 {minutesUntil(expectedAt(phase.next), now) < 1
                   ? 'now'
-                  : `${minutesUntil(expectedAt(phase.next), now)} min`}
+                  : `${waitsAt(phase.next) ? 'in ' : ''}${minutesUntil(expectedAt(phase.next), now)} min`}
               </span>
             </p>
           )}
