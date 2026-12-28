@@ -99,10 +99,11 @@ it('finds a trip between two searched stops, then follows the ride', async () =>
   type('To', 'canberra');
   type('From', 'rosehurst');
   await pass(0);
-  expect(screen.getByRole('heading', { name: 'Rosehurst Dr to Canberra Rd' })).toBeDefined();
+  expect(page()).toContain('Next busesRosehurst Dr to Canberra Rd');
   expect(requests).toContain('/api/v1/journeys?from=4531&to=2208,2281');
 
-  press('Start this trip');
+  press(/12:18 p.m. to 12:44 p.m./);
+  press('Start');
   await pass(0);
   expect(page()).toContain('Bus in 18 min');
   expect(page()).toContain('Your stop is its next one');
@@ -118,7 +119,10 @@ it('finds a trip between two searched stops, then follows the ride', async () =>
   cleanup();
   await open();
   expect(page()).toContain('4 stops left');
-  press('End trip');
+  press('Show Waterfall Cres, stop 4532');
+  press(/Your trip to Canberra Rd/);
+  expect(page()).toContain('4 stops left');
+  press('End');
   expect(page()).not.toContain('stops left');
 });
 
@@ -152,7 +156,7 @@ it('never sends the location anywhere', async () => {
   press('Where to?');
   type('To', 'canberra');
   await pass(0);
-  expect(screen.getByRole('heading', { name: 'Your location to Canberra Rd' })).toBeDefined();
+  expect(page()).toContain('Your location to Canberra Rd');
   expect(requests).toContain('/api/v1/journeys?from=4531&to=2208,2281');
   expect(requests.join()).not.toMatch(/43\.57|79\.76/);
 });
@@ -242,7 +246,7 @@ it('sets up both trips on first launch, and keeps them on this device', async ()
   await open();
   press(/Gym to Home/);
   await pass(0);
-  expect(page()).toContain('Stay onboard at Meadowvale');
+  expect(page()).toContain('Same bus');
 });
 
 it('adds and removes a favourite stop', async () => {

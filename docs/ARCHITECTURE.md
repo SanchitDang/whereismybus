@@ -60,6 +60,7 @@ MapLibre draws free OpenFreeMap tiles, which need no key and have a light and a 
 - The phone's location is asked for only after a tap. It is used on the device and never sent: a trip "from here" sends only the IDs of nearby stops.
 - **Being onboard** is judged from both paths. A bus report is often half a minute old, so it is compared with where the phone was at that same moment. The phone is on the bus if at least two reports in a row match within 50 m plus the reading's accuracy, over 200 m or more. Standing beside a bus is not enough. It takes about a minute, and there is always a button for it.
 - `rideState` in `utils/ride.ts` turns the live trip into one phase: waiting, missed, riding or arrived. Stops left are counted only from live data. When the bus leaves the stop and the phone can't tell, the app asks.
+- `Itinerary` draws a journey both before and during the ride. Under way it takes its times from the live trips and marks where the traveller is.
 - The ride is kept in `localStorage` for up to three hours, because phones close apps in the background.
 
 ## Static data

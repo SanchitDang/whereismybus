@@ -1,6 +1,6 @@
 /** Small choices kept in this browser. Like saved places, they are never sent. */
 
-import type { ActiveRide } from '../types/ui';
+import type { ActiveRide, Place } from '../types/ui';
 
 export type Theme = 'auto' | 'light' | 'dark';
 
@@ -55,3 +55,20 @@ export function loadRide(now: number): ActiveRide | null {
 export const saveRide = (ride: ActiveRide | null) => {
   write('route90.ride', ride && JSON.stringify(ride));
 };
+
+const MOST_RECENT = 5;
+
+/** Places searched for lately, newest first. */
+export function loadRecent(): Place[] {
+  try {
+    const saved: unknown = JSON.parse(read('route90.recent') ?? '[]');
+    return Array.isArray(saved) ? (saved as Place[]).filter((place) => place.stopIds.length) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecent(place: Place) {
+  const others = loadRecent().filter((item) => item.stopIds[0] !== place.stopIds[0]);
+  write('route90.recent', JSON.stringify([place, ...others].slice(0, MOST_RECENT)));
+}

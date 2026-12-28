@@ -12,9 +12,15 @@
   --on-branch: #ffffff;
   --amber: #9a4a00;
   --amber-wash: #fff3e0;
+  --live: #08703f;
+  --end: #f7d2cf;
+  --on-end: #5c1712;
   --shadow: 0 1px 4px rgb(16 42 67 / 28%);
   --branch: var(--muted);
+  /* App.tsx sets these two, in pixels. */
   --peek: 150;
+  --dock: 0px;
+  --safe: env(safe-area-inset-bottom);
 
   font-family: 'Overpass Variable', system-ui, sans-serif;
   font-size: 1rem;
@@ -27,16 +33,16 @@
 /* Until the app has started and set a theme. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    background: #18222d;
+    background: #131418;
   }
 }
 /* useTheme.ts always sets one of the two, after asking the phone if needed. */
 :root[data-theme='dark'] {
   --text: #e8eef4;
   --muted: #a3b3c2;
-  --surface: #18222d;
-  --raised: #243140;
-  --line: #34434f;
+  --surface: #131418;
+  --raised: #26282d;
+  --line: #3a3d44;
   --accent: #b9d4f0;
   --on-accent: #102a43;
   --terragar: #3ecf9b;
@@ -44,7 +50,10 @@
   --on-branch: #0d1a26;
   --amber: #ffb866;
   --amber-wash: #3a2a17;
-  --shadow: 0 0 0 1px #34434f, 0 1px 5px rgb(0 0 0 / 55%);
+  --live: #6dd58c;
+  --end: #f2b8b5;
+  --on-end: #5c1712;
+  --shadow: 0 1px 5px rgb(0 0 0 / 60%);
   color-scheme: dark;
 }
 
@@ -121,7 +130,7 @@ h2:focus {
   --shown: 50dvh;
 }
 .app[data-snap='peek'] {
-  --shown: calc(var(--peek) * 1px);
+  --shown: calc(var(--peek) * 1px + var(--safe));
 }
 .app .map {
   position: absolute !important;
@@ -179,18 +188,61 @@ h2:focus {
 .icon-button + .search-open {
   padding-left: 0.25rem;
 }
-.search-trip {
+/* The trip being planned: where from above, where to below. */
+.trip-card-top {
   display: grid;
-  min-width: 0;
-  color: var(--text);
-  font-size: 0.9375rem;
-  font-weight: 600;
-  line-height: 1.3;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0 0.75rem;
+  padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+  border-radius: 1.125rem;
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
-.search-trip span {
+.trip-card-top > div button {
+  display: block;
   overflow: hidden;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.125rem 0 0;
+  border: 0;
+  background: none;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.trip-card-top > div button + button {
+  border-top: 1px solid var(--line);
+}
+.trip-rail {
+  justify-self: center;
+  display: grid;
+  justify-items: center;
+  align-content: space-between;
+  height: 3.625rem;
+  background: radial-gradient(circle, var(--muted) 1.5px, transparent 2px) center / 4px 8px repeat-y
+    content-box;
+  padding-block: 1rem;
+  position: relative;
+}
+.trip-rail::before,
+.trip-rail::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 3px solid #1a73e8;
+  border-radius: 50%;
+  translate: -50% 0;
+}
+.trip-rail::before {
+  top: 0;
+}
+.trip-rail::after {
+  bottom: 0;
+  border-color: #d93025;
 }
 
 .chips {
@@ -299,7 +351,7 @@ h2:focus {
   width: 3.25rem;
   height: 3.25rem;
   border: 0;
-  border-radius: 50%;
+  border-radius: 0.875rem;
   background: var(--surface);
   box-shadow: var(--shadow);
   color: var(--muted);
@@ -408,7 +460,7 @@ h2:focus {
   --rest: 0px;
 }
 .sheet[data-snap='peek'] {
-  --rest: calc(100% - var(--peek) * 1px);
+  --rest: calc(100% - var(--peek) * 1px - var(--safe));
 }
 .sheet[data-dragging] {
   transition: none;
@@ -440,7 +492,7 @@ h2:focus {
   touch-action: none;
   /* The part below the screen's edge counts too, so that a wheel or keyboard
      can reach the end without opening the sheet fully. */
-  padding: 0 1rem calc(var(--rest-height, 0px) + 1.25rem + env(safe-area-inset-bottom));
+  padding: 0 1rem calc(var(--rest-height, 0px) + var(--dock) + 1.25rem + var(--safe));
 }
 .sheet[data-snap='half'] .sheet-body {
   --rest-height: 50dvh;
@@ -459,6 +511,43 @@ h2:focus {
 .sheet-body h3 {
   margin: 1.25rem 0 0.25rem;
   font-size: 1.0625rem;
+}
+.muted {
+  color: var(--muted);
+}
+.live {
+  color: var(--live);
+}
+.round {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--text);
+}
+.badge {
+  padding: 0.1875rem 0.4375rem 0.0625rem;
+  border-radius: 0.3125rem;
+  background: var(--branch);
+  color: var(--on-branch);
+  font-size: 0.9375rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.buses {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+.buses .icon {
+  width: 1.125rem;
+  height: 1.125rem;
 }
 .hint {
   margin: 0.375rem 0 0.75rem;
@@ -722,93 +811,320 @@ fieldset .hint {
   color: inherit;
 }
 
-/* A line in each branch's colour joins the steps, as on a route map. */
-.timeline {
-  margin-top: 1rem;
+.options li {
+  border-bottom: 1px solid var(--line);
 }
-.timeline li {
+.options button {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.875rem 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.option-length {
+  display: grid;
+  align-content: start;
+  font-size: 1.625rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.option-length small {
+  margin-top: 0.125rem;
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.option-text {
+  display: grid;
+  gap: 0.3125rem;
+  color: var(--muted);
+}
+.option-text > strong {
+  color: var(--text);
+}
+.option-text strong.live {
+  color: var(--live);
+}
+
+/* One thick line runs from top to bottom, in the colour of each bus. */
+.itinerary {
+  --rail: 2.5rem;
+  margin: 0.75rem -0.375rem 0;
+}
+.itinerary li {
+  position: relative;
+}
+.stop-row {
   position: relative;
   display: grid;
-  grid-template-columns: 4.75rem minmax(0, 1fr);
-  gap: 2rem;
-  padding-bottom: 1.25rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  padding: 0.75rem 0.375rem 0.25rem var(--rail);
 }
-.timeline li::before {
-  content: '';
-  position: absolute;
-  top: 0.25rem;
-  left: 5.375rem;
-  width: 0.875rem;
-  height: 0.875rem;
-  border: 3px solid var(--text);
-  border-radius: 50%;
-  background: var(--surface);
-  z-index: 1;
-}
-.timeline li[data-branch]::after {
-  content: '';
-  position: absolute;
-  top: 0.75rem;
-  bottom: -0.5rem;
-  left: 5.6875rem;
-  width: 0.25rem;
-  background: var(--branch);
-}
-.timeline li:last-child {
-  padding-bottom: 0;
-}
-.timeline time {
-  font-weight: 800;
+.stop-row time,
+.between time {
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
-  text-align: right;
   white-space: nowrap;
 }
-.step-text {
+.stop-row > div {
   display: grid;
   justify-items: start;
-  gap: 0.25rem;
-  color: var(--muted);
-  font-size: 0.9375rem;
+  gap: 0.125rem;
 }
-.step-text .link {
+.stop-name {
   position: relative;
   padding: 0;
   border: 0;
   background: none;
-  color: var(--text);
   font-size: 1.0625rem;
   font-weight: 700;
   text-align: left;
-  text-decoration: underline;
-  text-decoration-color: var(--line);
-  text-underline-offset: 0.2em;
 }
 /* Easier to tap than the text alone. */
-.step-text .link::after {
+.stop-name::after {
   content: '';
   position: absolute;
-  inset: -0.75rem 0;
+  inset: -0.625rem 0;
 }
-.step-text .late {
-  white-space: nowrap;
+.leg::before,
+.stop-row.end::before {
+  content: '';
+  position: absolute;
+  top: 0.875rem;
+  bottom: -0.875rem;
+  left: 0.6875rem;
+  width: 0.875rem;
+  border-radius: 0.4375rem 0.4375rem 0 0;
+  background: var(--branch);
 }
-.step-text .button {
+.leg + .leg::before {
+  border-radius: 0;
+}
+.stop-row.end::before {
+  top: 0;
+  bottom: auto;
+  height: 1.75rem;
+  border-radius: 0 0 0.4375rem 0.4375rem;
+}
+.node,
+.dot {
+  position: absolute;
+  z-index: 1;
+  left: 1.125rem;
+  border-radius: 50%;
+  translate: -50% 0;
+}
+.node {
+  top: 0.9375rem;
+  width: 0.75rem;
+  height: 0.75rem;
+  background: var(--surface);
+}
+.dot {
+  top: calc(50% - 0.1875rem);
+  width: 0.375rem;
+  height: 0.375rem;
+  background: var(--surface);
+  opacity: 0.8;
+}
+.leg-body {
+  padding: 0.25rem 0.375rem 0.25rem var(--rail);
+}
+.leg-bus {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.25rem 0;
+}
+.leg-bus > strong {
+  margin-left: auto;
+  font-size: 1.0625rem;
+}
+.expander {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.75rem;
   margin-top: 0.25rem;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  text-align: left;
 }
-.headsign {
-  color: var(--branch);
-  font-weight: 700;
+.expander .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.between li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 0.375rem 0 calc(var(--rail) + 1.625rem);
+}
+.between button {
+  min-height: 2.75rem;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.between [data-passed='true'] button {
+  color: var(--muted);
+}
+.other-list {
+  overflow: hidden;
+  margin-bottom: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+}
+.other-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.625rem 0.875rem 0.5rem;
+  border: 0;
+  background: none;
+  text-align: left;
 }
 .transfer {
   padding: 0.375rem 0.625rem 0.25rem;
   border: 2px solid var(--accent);
   border-radius: 0.5rem;
-  color: var(--text);
   font-size: 1.0625rem;
 }
 .transfer[data-stay='true'] {
   background: var(--accent);
   color: var(--on-accent);
+}
+/* The traveller, between two stops or at one. */
+.you {
+  position: absolute;
+  z-index: 2;
+  top: -0.875rem;
+  left: 1.125rem;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 3px solid white;
+  border-radius: 50%;
+  background: #1a5ce8;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+  color: white;
+  translate: -50% 0;
+}
+.you[data-there='true'] {
+  top: calc(50% - 0.875rem);
+}
+.stop-row > .you[data-there='true'] {
+  top: 0.4375rem;
+}
+.you .icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  fill: currentcolor;
+}
+.walk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.375rem 0.5rem var(--rail);
+  border-bottom: 1px solid var(--line);
+}
+.walk > strong {
+  grid-column: 1 / -1;
+}
+.walk > span:not(.here-dot) {
+  display: grid;
+  color: var(--muted);
+}
+.walk .live {
+  color: var(--live);
+}
+.walk > .icon {
+  position: absolute;
+  bottom: 1rem;
+  left: 0.4375rem;
+  color: var(--muted);
+}
+.here-dot {
+  position: absolute;
+  top: 0.625rem;
+  left: 1.125rem;
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 3px solid white;
+  border-radius: 50%;
+  background: #1a73e8;
+  box-shadow: 0 0 0 1px var(--line);
+  translate: -50% 0;
+}
+
+/* Always in reach, however far the sheet is open. */
+.dock {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding-bottom: var(--safe);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  overflow-x: auto;
+  height: 68px;
+  padding: 0 1rem;
+}
+.dock-actions .button {
+  flex: none;
+  gap: 0.375rem;
+  border: 0;
+  background: var(--raised);
+}
+.dock-actions .button.primary {
+  background: var(--accent);
+}
+.dock-actions .button.end {
+  background: var(--end);
+  color: var(--on-end);
+}
+.dock-actions .icon {
+  width: 1rem;
+  height: 1rem;
+}
+.return-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+  height: 48px;
+  padding: 0 1rem;
+  border: 0;
+  background: var(--raised);
+}
+.return-strip > span:not(.badge) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.return-strip .icon {
+  width: 1rem;
+  height: 1rem;
 }
 
 /* Read at a glance on a moving bus. */
@@ -846,12 +1162,8 @@ fieldset .hint {
   font-size: 1.25rem;
   font-weight: 800;
 }
-.ride-bus {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-top: 1rem;
+.ride > .button {
+  margin-top: 0.75rem;
 }
 
 .stop-list {
@@ -1083,9 +1395,13 @@ footer {
     right: auto;
     width: 25rem;
   }
-  .search {
+  .search,
+  .dock {
     right: auto;
     width: 25rem;
+  }
+  .app[data-view='ride'] .sheet {
+    padding-top: 1rem;
   }
   .maplibregl-ctrl-bottom-left {
     left: 25rem !important;
@@ -1095,6 +1411,7 @@ footer {
   .sheet,
   .sheet[data-snap],
   .top-bar,
+  .dock,
   .search {
     width: 50vw;
   }

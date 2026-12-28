@@ -9,8 +9,9 @@ interface Props {
   /** The planned trip, shown in place of the search prompt. */
   trip: { from: string; to: string } | null;
   live: Polled<VehiclesResponse>;
-  onSearch: () => void;
-  onBack: () => void;
+  /** Opens the search with this end ready to fill in. */
+  onSearch: (field: 'from' | 'to') => void;
+  onSwap: () => void;
   onSettings: () => void;
   onRefresh: () => void;
   /** Buttons after the live status. */
@@ -18,29 +19,53 @@ interface Props {
 }
 
 export function TopBar(props: Props) {
-  const { trip, live, onSearch, onBack, onSettings, onRefresh, children } = props;
+  const { trip, live, onSearch, onSwap, onSettings, onRefresh, children } = props;
   const { tone, text } = describe(live);
+  if (trip) {
+    return (
+      <header className="top-bar">
+        <h1 className="visually-hidden">Route 90, Terragar and Copenhagen</h1>
+        <div className="trip-card-top">
+          <span className="trip-rail" />
+          <div>
+            {(['from', 'to'] as const).map((field) => (
+              <button
+                key={field}
+                type="button"
+                aria-label={`Change ${field === 'from' ? 'start' : 'end'}, now ${trip[field]}`}
+                onClick={() => {
+                  onSearch(field);
+                }}
+              >
+                {trip[field]}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Swap start and end"
+            onClick={onSwap}
+          >
+            <Icon name="swap" />
+          </button>
+        </div>
+      </header>
+    );
+  }
   return (
     <header className="top-bar">
       <h1 className="visually-hidden">Route 90, Terragar and Copenhagen</h1>
       <div className="search-pill">
-        {trip && (
-          <button type="button" className="icon-button" aria-label="Back" onClick={onBack}>
-            <Icon name="back" />
-          </button>
-        )}
-        <button type="button" className="search-open" onClick={onSearch}>
-          {trip ? (
-            <span className="search-trip">
-              <span>{trip.from}</span>
-              <span>{trip.to}</span>
-            </span>
-          ) : (
-            <>
-              <Icon name="search" />
-              <span>Where to?</span>
-            </>
-          )}
+        <button
+          type="button"
+          className="search-open"
+          onClick={() => {
+            onSearch('to');
+          }}
+        >
+          <Icon name="search" />
+          <span>Where to?</span>
         </button>
         <button type="button" className="icon-button" aria-label="Settings" onClick={onSettings}>
           <Icon name="menu" />

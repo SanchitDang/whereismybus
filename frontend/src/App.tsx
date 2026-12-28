@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { BranchFilter } from './components/BranchFilter';
 import { Icon } from './components/Icon';
 import { Loading } from './components/Loading';
 import { Notice } from './components/Notice';
 import { Sheet, type Snap } from './components/Sheet';
+import { RouteBadge } from './components/RouteBadge';
 import { TopBar } from './components/TopBar';
 import { BusDetails } from './features/buses/BusDetails';
 import { BusList } from './features/buses/BusList';
+import { lastRide } from './features/journeys/Itinerary';
 import { JourneyView } from './features/journeys/JourneyView';
 import { PlacesForm } from './features/journeys/PlacesForm';
 import { Trips } from './features/journeys/Trips';
@@ -33,7 +35,7 @@ import type { ActiveRide, BranchChoice, Place, Position, Selection, View } from 
 import { canInstallOnApple } from './utils/install';
 import { agedVehicles, busNumber } from './utils/live';
 import { metersBetween, placeHere, placeOf } from './utils/places';
-import { isLeft, rideState } from './utils/ride';
+import { type RideState, isLeft, rideState } from './utils/ride';
 
 const REFRESH_MS = 15_000;
 /** An older reading no longer says where the phone is. */
@@ -55,7 +57,9 @@ export function App() {
   const [branch, setBranch] = useState<BranchChoice>('all');
   const [ride, setRide] = useState<ActiveRide | null>(() => loadRide(Date.now()));
   const [views, setViews] = useState<View[]>(() => (ride ? [HOME, { kind: 'ride' }] : [HOME]));
-  const [snap, setSnap] = useState<Snap>('half');
+  const [snap, setSnap] = useState<Snap>(ride ? 'half' : 'peek');
+  /** The first trip of the journey picked from the list. */
+  const [picked, setPicked] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [shown, setShown] = useState<Journey | null>(null);
   const [following, setFollowing] = useState(true);
@@ -151,6 +155,8 @@ export function App() {
     return labels;
   }, [places]);
   const isRiding = view.kind === 'ride';
+  const isAway = ride !== null && !isRiding;
+  const canStart = view.kind === 'journey' && picked !== null && shown?.rides[0].tripId === picked;
   const focus = useMapFocus({
     view,
     route: route.data,
@@ -163,6 +169,7 @@ export function App() {
     ride: isRiding ? state : null,
     phone,
     located,
+    now,
   });
   const rideBus = allVehicles.find((item) => item.id === rideBusId);
   const follow =
@@ -181,6 +188,7 @@ export function App() {
   const plan = (from: Place, to: Place) => {
     setDraft(null);
     setShown(null);
+    setPicked(null);
     open({ kind: 'journey', from, to });
   };
   /** One tap to a saved place, from here if we know where that is. */
@@ -211,14 +219,22 @@ export function App() {
     updatePlaces({ ...places, favourites: removing ? others : [...others, id] });
   };
 
+  // Matches the heights of the dock's rows in styles.css.
+  const dock = (canStart || isRiding ? 68 : 0) + (isAway ? 48 : 0);
+  const peek = 150 + dock;
   const covered = {
-    top: isColumn ? 0 : 124,
-    bottom: isColumn ? 0 : snap === 'peek' ? 150 : Math.round(window.innerHeight * 0.5),
+    top: isColumn || isRiding ? 0 : 124,
+    bottom: isColumn ? 0 : snap === 'peek' ? peek : Math.round(window.innerHeight * 0.5),
     left: isColumn ? 400 : 0,
   };
 
   return (
-    <div className="app" data-snap={snap}>
+    <div
+      className="app"
+      data-snap={snap}
+      data-view={view.kind}
+      style={{ '--peek': peek, '--dock': `${dock}px` } as CSSProperties}
+    >
       <RouteMap
         route={route.data}
         vehicles={mapVehicles}
@@ -239,43 +255,47 @@ export function App() {
         onSelect={open}
         onExplore={explore}
       />
-      <TopBar
-        trip={view.kind === 'journey' ? { from: view.from.label, to: view.to.label } : null}
-        live={live}
-        onSearch={() => {
-          setDraft(
-            view.kind === 'journey'
-              ? { from: view.from, to: view.to, field: 'to' }
-              : { from: null, to: null, field: 'to' },
-          );
-        }}
-        onBack={close}
-        onSettings={() => {
-          open({ kind: 'settings' });
-        }}
-        onRefresh={() => {
-          live.refresh();
-          if (!route.data) route.refresh();
-        }}
-      >
-        {(['home', 'gym'] as const).map(
-          (name) =>
-            places[name].length > 0 && (
-              <button
-                key={name}
-                type="button"
-                className="chip"
-                onClick={() => {
-                  goTo(name);
-                }}
-              >
-                <Icon name={name} />
-                {name === 'home' ? 'Home' : 'Gym'}
-              </button>
-            ),
-        )}
-        <BranchFilter value={branch} onChange={setBranch} />
-      </TopBar>
+      {!isRiding && (
+        <TopBar
+          trip={view.kind === 'journey' ? { from: view.from.label, to: view.to.label } : null}
+          live={live}
+          onSearch={(field) => {
+            setDraft(
+              view.kind === 'journey'
+                ? { from: view.from, to: view.to, field }
+                : { from: null, to: null, field },
+            );
+          }}
+          onSwap={() => {
+            if (view.kind === 'journey') plan(view.to, view.from);
+          }}
+          onSettings={() => {
+            open({ kind: 'settings' });
+          }}
+          onRefresh={() => {
+            live.refresh();
+            if (!route.data) route.refresh();
+          }}
+        >
+          {(['home', 'gym'] as const).map(
+            (name) =>
+              places[name].length > 0 && (
+                <button
+                  key={name}
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    goTo(name);
+                  }}
+                >
+                  <Icon name={name} />
+                  {name === 'home' ? 'Home' : 'Gym'}
+                </button>
+              ),
+          )}
+          <BranchFilter value={branch} onChange={setBranch} />
+        </TopBar>
+      )}
       <button
         type="button"
         className="locate"
@@ -299,6 +319,39 @@ export function App() {
         {renderView()}
         {location.status === 'denied' && isRiding && <LocationDenied />}
       </Sheet>
+
+      {dock > 0 && (
+        <div className="dock">
+          {canStart && (
+            <div className="dock-actions">
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => {
+                  start(shown);
+                }}
+              >
+                <Icon name="direction" />
+                Start
+              </button>
+            </div>
+          )}
+          {isRiding && ride && state && renderRideActions(ride, state)}
+          {ride && isAway && (
+            <button
+              type="button"
+              className="return-strip"
+              onClick={() => {
+                open({ kind: 'ride' });
+              }}
+            >
+              <RouteBadge ride={ride.journey.rides[state?.leg ?? 0] ?? ride.journey.rides[0]} />
+              <span>Your trip to {lastRide(ride.journey).alight.stop.name}</span>
+              <Icon name="next" />
+            </button>
+          )}
+        </div>
+      )}
 
       {draft && (
         <SearchView
@@ -361,10 +414,18 @@ export function App() {
             now={now}
             stops={stops}
             here={phone}
+            picked={picked}
+            trips={[plannedFirst, plannedSecond]}
             onShow={setShown}
-            onSelectBus={selectBus}
+            onPick={(journey) => {
+              setPicked(journey.rides[0].tripId);
+              setSnap('half');
+            }}
             onSelectStop={selectStop}
-            onStart={start}
+            onClose={() => {
+              if (picked === null) close();
+              else setPicked(null);
+            }}
           />
         );
       case 'ride':
@@ -380,21 +441,8 @@ export function App() {
               here={phone}
               problem={(firstTrip.error ?? secondTrip.error)?.message ?? null}
               confirmedByPhone={confirmedByPhone}
-              onBoarded={(boarded) => {
-                setRide({ ...ride, boarded: withBoarded(ride, state.leg, boarded) });
-              }}
-              onFindNext={() => {
-                const { rides } = ride.journey;
-                const [from, to] = [rides[state.leg] ?? rides[0], rides.at(-1) ?? rides[0]];
-                const boardAt = stops.find((item) => item.id === from.board.stop.id);
-                const alightAt = stops.find((item) => item.id === to.alight.stop.id);
-                setRide(null);
-                setViews([HOME]);
-                if (boardAt && alightAt) plan(placeOf(boardAt, stops), placeOf(alightAt, stops));
-              }}
               onSelectBus={selectBus}
               onSelectStop={selectStop}
-              onEnd={endRide}
             />
           )
         );
@@ -417,6 +465,52 @@ export function App() {
           />
         );
     }
+  }
+
+  function renderRideActions(current: ActiveRide, { leg, phase }: RideState) {
+    const board = (boarded: boolean) => {
+      setRide({ ...current, boarded: withBoarded(current, leg, boarded) });
+    };
+    const findNext = () => {
+      const { rides } = current.journey;
+      const [from, to] = [rides[leg] ?? rides[0], rides.at(-1) ?? rides[0]];
+      const boardAt = stops.find((item) => item.id === from.board.stop.id);
+      const alightAt = stops.find((item) => item.id === to.alight.stop.id);
+      setRide(null);
+      setViews([HOME]);
+      if (boardAt && alightAt) plan(placeOf(boardAt, stops), placeOf(alightAt, stops));
+    };
+    const button = (text: string, onClick: () => void, className = '') => (
+      <button type="button" className={`button ${className}`} onClick={onClick}>
+        {text}
+      </button>
+    );
+    return (
+      <div className="dock-actions">
+        {phase.kind !== 'missed' && button('End', endRide, 'end')}
+        {phase.kind === 'waiting' &&
+          button("I'm on the bus", () => {
+            board(true);
+          })}
+        {phase.kind === 'missed' && (
+          <>
+            {button(
+              "Yes, I'm on it",
+              () => {
+                board(true);
+              },
+              'primary',
+            )}
+            {button('No, find the next bus', findNext)}
+          </>
+        )}
+        {phase.kind === 'riding' &&
+          !confirmedByPhone &&
+          button("I'm not on it", () => {
+            board(false);
+          })}
+      </div>
+    );
   }
 
   function renderBus() {
@@ -455,18 +549,6 @@ export function App() {
     const riding = busWithPhone ? allVehicles.find((item) => item.id === busWithPhone) : undefined;
     return (
       <>
-        {ride && (
-          <button
-            type="button"
-            className="banner"
-            onClick={() => {
-              open({ kind: 'ride' });
-            }}
-          >
-            <strong>Your trip is under way</strong>
-            <span>Tap to see the stops left</span>
-          </button>
-        )}
         {!ride && riding && (
           <button
             type="button"

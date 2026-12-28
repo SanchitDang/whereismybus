@@ -1,8 +1,10 @@
 import { useMemo } from 'react';
 
+import { expected } from '../features/journeys/Itinerary';
 import type { Journey, RouteResponse, TripResponse, Vehicle } from '../types/api';
 import type { Fix, Position, View } from '../types/ui';
-import { type RideState, isLeft, nextStop } from '../utils/ride';
+import { type RideState, expectedAt, isLeft, nextStop } from '../utils/ride';
+import { minutesUntil } from '../utils/time';
 import type { Camera } from './RouteMap';
 
 interface Input {
@@ -18,6 +20,7 @@ interface Input {
   /** Set only for a journey under way. */
   ride: RideState | null;
   phone: Fix | null;
+  now: number;
   /** How often the location button was pressed since the view opened. */
   located: number;
 }
@@ -31,10 +34,29 @@ export interface MapFocus {
 
 /** Decides what the map stresses and where it looks, for what is open now. */
 export function useMapFocus(input: Input): MapFocus {
-  const { view, route, savedStops, bus, busTrip, journey, first, second, ride, phone, located } =
-    input;
+  const {
+    view,
+    route,
+    savedStops,
+    bus,
+    busTrip,
+    journey,
+    first,
+    second,
+    ride,
+    phone,
+    located,
+    now,
+  } = input;
   const leg = ride?.leg ?? 0;
   const phase = ride?.phase.kind ?? null;
+  // Changes once a minute, so the labels aren't redrawn every second.
+  const ridden = journey?.rides[leg] ?? journey?.rides[0];
+  const boardStop = ride
+    ? [first, second][leg]?.stops.find((stop) => stop.id === ridden?.board.stop.id)
+    : undefined;
+  const boards = boardStop ? expectedAt(boardStop) : ridden && expected(ridden.board);
+  const minutes = boards === undefined ? null : Math.max(0, minutesUntil(boards, now));
   // The bus moves often, but only its trip matters to the drawing.
   const hasBus = bus !== undefined;
 
@@ -62,7 +84,14 @@ export function useMapFocus(input: Input): MapFocus {
       if (leg === 0) add(first, ride1.board.stop.id, ride1.alight.stop.id);
       if (ride2) add(second, ride2.board.stop.id, ride2.alight.stop.id);
       if (phase !== 'riding' && phase !== 'arrived') {
-        marked.set((journey.rides[leg] ?? ride1).board.stop.id, 'Get on');
+        marked.set(
+          (journey.rides[leg] ?? ride1).board.stop.id,
+          minutes === null
+            ? 'Get on'
+            : minutes < 1
+              ? 'Get on, bus due now'
+              : `Get on, bus in ${minutes} min`,
+        );
       }
       marked.set((ride2 ?? ride1).alight.stop.id, 'Get off');
       if (ride2 && leg === 0 && journey.transfer === 'change_buses') {
@@ -84,7 +113,7 @@ export function useMapFocus(input: Input): MapFocus {
       };
     }
     return { shapeIds: [], marked, ahead: null };
-  }, [savedStops, journey, first, second, leg, phase, hasBus, busTrip]);
+  }, [savedStops, journey, first, second, leg, phase, minutes, hasBus, busTrip]);
 
   return { ...drawing, camera: look() };
 

@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 
+import { Icon } from './Icon';
+
 interface Props {
   title: string;
   subtitle: string;
@@ -20,8 +22,8 @@ export function PanelHeading({ title, subtitle, onClose }: Props) {
         </h2>
         <p>{subtitle}</p>
       </div>
-      <button type="button" className="button" onClick={onClose}>
-        Close
+      <button type="button" className="round" aria-label="Close" onClick={onClose}>
+        <Icon name="close" />
       </button>
     </div>
   );

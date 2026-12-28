@@ -1,7 +1,7 @@
 import { Countdown } from '../../components/Countdown';
 import type { SavedPlaces } from '../../services/savedPlaces';
 import type { JourneysResponse } from '../../types/api';
-import { expected } from './JourneyDetails';
+import { expected } from './Itinerary';
 import { useJourneys } from './useJourneys';
 
 interface Props {

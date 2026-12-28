@@ -1,12 +1,20 @@
 import type { Call, Journey, Ride, TripResponse, TripStop } from '../types/api';
 import type { ActiveRide } from '../types/ui';
 
+/** For someone getting on: when the bus leaves. */
 export const callAt = (stop: TripStop): Call => ({
   stop,
-  scheduledTime: stop.scheduledArrival,
+  scheduledTime: stop.scheduledDeparture,
   estimatedTime: stop.estimatedTime,
   estimateSource: stop.estimateSource,
   status: stop.status,
+});
+
+/** For someone getting off. */
+export const arrivalCallAt = (stop: TripStop): Call => ({
+  ...callAt(stop),
+  scheduledTime: stop.scheduledArrival,
+  estimatedTime: waitsAt(stop) ? stop.estimatedArrival : stop.estimatedTime,
 });
 
 /** Whether the bus is scheduled to stand here for a while. */
@@ -116,7 +124,7 @@ export function journeyOnBus(
           branch: on.branch,
           vehicle: on.vehicle,
           board: callAt(start),
-          alight: callAt(end),
+          alight: arrivalCallAt(end),
         }
       : null;
   const here = ride(
