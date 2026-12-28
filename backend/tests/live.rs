@@ -300,6 +300,31 @@ async fn departures_follow_the_predictions() {
 }
 
 #[tokio::test]
+async fn a_running_trip_tells_which_stops_are_left() {
+    let predictions = vec![prediction("t2", ["12:02:00", "12:12:00", "12:22:00"])];
+    let vehicles = vec![bus("two", "t2", 43.505, "12:04:50")];
+    let app = App::new(feed("12:04:50", vehicles), feed("12:04:50", predictions)).await;
+
+    let (_, body) = app.get("/api/v1/trips/t2").await;
+    assert_eq!(body["vehicle"]["label"], "label-two");
+    let stops: Vec<_> = body["stops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|stop| json!([stop["id"], stop["status"], stop["estimatedTime"]]))
+        .collect();
+    assert_eq!(
+        stops,
+        [
+            // A time that has passed is no longer an estimate.
+            json!(["A", "departed", null]),
+            json!(["B", "predicted", "2026-12-24T12:12:00-05:00"]),
+            json!(["C", "predicted", "2026-12-24T12:22:00-05:00"]),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn reports_unusable_feeds_without_inventing_data() {
     for (vehicles, name) in [
         (b"<html>Sorry</html>".to_vec(), "malformed"),

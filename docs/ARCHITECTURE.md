@@ -35,14 +35,14 @@ backend/
 
 ```text
 frontend/src/
-├── App.tsx       page layout and selection
-├── components/   shared pieces, such as the header and notices
-├── features/     buses, stops and journeys
-├── hooks/        polling, the clock and saved places
-├── map/          Leaflet map and markers
+├── App.tsx       page layout, and which view is open
+├── components/   shared pieces, such as the search bar and the swiping panel
+├── features/     buses, stops, journeys, search, the ride under way and settings
+├── hooks/        polling, the clock, location, theme and saved places
+├── map/          MapLibre map, markers and what the map looks at
 ├── services/     API calls, and storage of saved places
 ├── types/        API response types
-└── utils/        time, freshness and links
+└── utils/        time, freshness, places, ride progress and onboard detection
 ```
 
 - Data refreshes 15 seconds after each answer, pauses in the background and catches up on return.
@@ -50,6 +50,17 @@ frontend/src/
 - Every stop can also be reached through a list, so the map is never the only way.
 - A small service worker, `public/sw.js`, lets the installed app open without a connection. It keeps only the app's own files, never bus data or map tiles.
 - During development, Vite forwards `/api` to the backend. In production, `VITE_API_URL` holds the backend's address.
+
+### Map
+
+MapLibre draws free OpenFreeMap tiles, which need no key and have a light and a dark style. If they can't load, the route, stops and buses still show on a plain background. MapLibre's worker is a real file because the site's security policy blocks generated ones.
+
+### Location and rides
+
+- The phone's location is asked for only after a tap. It is used on the device and never sent: a trip "from here" sends only the IDs of nearby stops.
+- **Being onboard** is judged from both paths. A bus report is often half a minute old, so it is compared with where the phone was at that same moment. The phone is on the bus if at least two reports in a row match within 50 m plus the reading's accuracy, over 200 m or more. Standing beside a bus is not enough. It takes about a minute, and there is always a button for it.
+- `rideState` in `utils/ride.ts` turns the live trip into one phase: waiting, missed, riding or arrived. Stops left are counted only from live data. When the bus leaves the stop and the phone can't tell, the app asks.
+- The ride is kept in `localStorage` for up to three hours, because phones close apps in the background.
 
 ## Static data
 
@@ -76,7 +87,7 @@ Starting freshness limits, set by `LIVE_MAX_AGE_SECONDS` and `STALE_MAX_AGE_SECO
 
 Use the first source that can be trusted:
 
-1. A fresh TripUpdates prediction.
+1. A fresh TripUpdates prediction, unless it [leaps ahead](DOMAIN.md#live-feeds) on the way to the stop.
 2. The bus's place along the trip's own shape, assuming that the rest of the way takes as long as scheduled.
 3. If the bus is still on its previous trip, its estimated arrival at Meadowvale. It leaves on time if it can, and otherwise runs late by the difference.
 4. The scheduled time, with no estimate.
@@ -91,11 +102,11 @@ Recent speed is not used. In a recording of 223 trips across the fleet, for stop
 |---|---|
 | `GET /api/health/live` | The process is running. Used by Render |
 | `GET /api/health` | Schedule and feed health; 503 on a real fault. Live feeds count only while buses are scheduled to run. Used by the uptime monitor |
-| `GET /api/v1/routes/90` | Branches, shapes and stops |
+| `GET /api/v1/routes/90` | Branches, shapes and stops. `heading` is the compass direction buses leave a stop in, or `null` if they differ |
 | `GET /api/v1/routes/90/vehicles` | Live buses with freshness |
 | `GET /api/v1/stops/{id}/departures?date=&limit=` | Departures for the rest of today, or the whole of `date`, with predictions and the matching bus |
 | `GET /api/v1/journeys?from=4531&to=2208,2281` | Journeys between sets of stops |
-| `GET /api/v1/trips/{id}` | Stop times for today or the next date it runs, and the same bus's trips before and after |
+| `GET /api/v1/trips/{id}` | Stop times for today or the next date it runs, with estimates, each stop's `status` and the bus now running it, and the same bus's trips before and after |
 
 - Health is split so that a MiWay outage raises an alert without Render restarting a working server. Having no buses in service is not a fault.
 - Times are ISO 8601 with a UTC offset.

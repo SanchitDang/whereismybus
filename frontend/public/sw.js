@@ -1,7 +1,7 @@
 /**
  * Lets the installed app open without a connection. It keeps only the app's own
  * files. Bus data is never kept, so an old position can't pass for a live one,
- * and map tiles are left to the browser as OpenStreetMap asks.
+ * and map tiles are left to the browser.
  */
 const CACHE = 'app-v1';
 const PAGE = '/';
@@ -19,8 +19,9 @@ async function keep(response) {
   await cache.put(PAGE, response);
   for (const request of await cache.keys()) {
     const { pathname } = new URL(request.url);
-    // Fonts rarely change, and the page doesn't list them.
-    if (/\.(js|css)$/.test(pathname) && !files.includes(pathname)) await cache.delete(request);
+    // The page doesn't list the fonts and the map's worker, which rarely change.
+    if (/\/index-[^/]+\.(js|css)$/.test(pathname) && !files.includes(pathname))
+      await cache.delete(request);
   }
 }
 

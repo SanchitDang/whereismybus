@@ -46,6 +46,9 @@ struct RouteStop {
     #[serde(flatten)]
     stop: StopSummary,
     branches: BTreeSet<Branch>,
+    /// Which way buses travel here, in degrees clockwise from north. It tells
+    /// apart the two sides of a street.
+    heading: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -88,6 +91,9 @@ pub async fn route(State(state): State<AppState>) -> Cached<RouteResponse> {
             .map(|stop| RouteStop {
                 stop: stop.into(),
                 branches: stop_branches.remove(&stop.id).unwrap_or_default(),
+                heading: schedule
+                    .heading_at(&stop.id)
+                    .map(|degrees| degrees.round() as i64 % 360),
             })
             .collect(),
         shapes: data
@@ -263,6 +269,8 @@ pub struct TripResponse {
     branch: Branch,
     shape_id: Option<ShapeId>,
     service_date: NaiveDate,
+    /// The bus now running this trip, if one is reporting.
+    vehicle: Option<BusSummary>,
     /// What the same bus does before and after this trip.
     previous_trip: Option<BlockTrip>,
     next_trip: Option<BlockTrip>,
@@ -301,21 +309,39 @@ struct TripStop {
     sequence: u32,
     scheduled_arrival: DateTime<Tz>,
     scheduled_departure: DateTime<Tz>,
+    /// When the bus gets here, or leaves if it starts or waits here. `None`
+    /// means that only the schedule is known.
+    estimated_time: Option<DateTime<Tz>>,
+    estimate_source: Option<Source>,
+    status: CallStatus,
     can_board: bool,
 }
 
-/// A trip runs on many dates, so its times are for today or the next date it
-/// runs.
+/// A trip runs on many dates. Its times are for the date a bus is running it
+/// now, or else for today or the next date it runs.
 pub async fn trip(
     State(state): State<AppState>,
     Path(trip_id): Path<TripId>,
 ) -> Result<Cached<TripResponse>, ApiError> {
     let schedule = state.schedules.current();
     let trip = schedule.trip(&trip_id).ok_or(ApiError::TripNotFound)?;
-    let service_date = schedule
-        .data()
-        .calendar
-        .first_date([&trip.service_id].into_iter(), toronto_date((state.now)()))
+    let live = state.live.snapshot(&schedule).await;
+    let now = (state.now)();
+    let estimator = estimator(&state, &schedule, Some(&live), now);
+    // After midnight, a bus can still be on yesterday's trip.
+    let running_since = estimator
+        .buses
+        .iter()
+        .filter_map(|bus| bus.report.trip.as_ref())
+        .find(|running| running.trip_id == trip.id)
+        .and_then(|running| running.service_date);
+    let service_date = running_since
+        .or_else(|| {
+            schedule
+                .data()
+                .calendar
+                .first_date([&trip.service_id].into_iter(), toronto_date(now))
+        })
         .ok_or(ApiError::TripNotFound)?;
 
     let continues = |trip: &Trip, next: &Trip| {
@@ -324,12 +350,34 @@ pub async fn trip(
             .is_some_and(|confirmed| confirmed.id == next.id)
     };
 
+    let outlooks: Vec<Outlook> = (0..trip.stop_times.len())
+        .filter_map(|index| Visit::new(trip, service_date, index))
+        .map(|visit| {
+            // Someone can still get on a bus that waits, so it is there until it
+            // leaves.
+            let waits = visit.stop_time.departure > visit.stop_time.arrival;
+            let moment = if visit.index == 0 || waits {
+                Moment::Departure
+            } else {
+                Moment::Arrival
+            };
+            estimator.outlook(&visit, moment)
+        })
+        .collect();
+    // A bus that has left one stop has left all those before it, even where the
+    // feed says nothing about them.
+    let left = outlooks
+        .iter()
+        .rposition(|outlook| *outlook == Outlook::Passed)
+        .map_or(0, |index| index + 1);
+
     let body = TripResponse {
         id: trip.id.clone(),
         headsign: trip.headsign.clone(),
         branch: trip.branch,
         shape_id: trip.shape_id.clone(),
         service_date,
+        vehicle: BusSummary::on(&estimator, trip, service_date),
         previous_trip: schedule
             .previous_in_block(trip, service_date)
             .and_then(|other| BlockTrip::new(other, service_date, continues(other, trip))),
@@ -339,12 +387,26 @@ pub async fn trip(
         stops: trip
             .stop_times
             .iter()
-            .filter_map(|stop_time| {
+            .zip(&outlooks)
+            .enumerate()
+            .filter_map(|(index, (stop_time, &outlook))| {
+                let outlook = match outlook {
+                    Outlook::Canceled => Outlook::Canceled,
+                    _ if index < left => Outlook::Passed,
+                    other => other,
+                };
+                let estimate = match outlook {
+                    Outlook::Estimated(estimate) => Some(estimate),
+                    Outlook::ScheduleOnly | Outlook::Passed | Outlook::Canceled => None,
+                };
                 Some(TripStop {
                     stop: schedule.stop(&stop_time.stop_id)?.into(),
                     sequence: stop_time.sequence,
                     scheduled_arrival: stop_time.arrival.on(service_date),
                     scheduled_departure: stop_time.departure.on(service_date),
+                    estimated_time: estimate.map(|estimate| local(estimate.time)),
+                    estimate_source: estimate.map(|estimate| estimate.source),
+                    status: CallStatus::new(outlook, now),
                     can_board: stop_time.can_board,
                 })
             })

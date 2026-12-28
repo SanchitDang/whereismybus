@@ -2,7 +2,7 @@
 
 This is the project's record of what is decided, done and next. Tick an item only when it is on `dev` and its checks pass. When a decision changes, update the table here and the relevant document in the same commit.
 
-**Current phase:** 7, Release
+**Current phase:** 8, Map-first interface and rides
 
 ## Decisions
 
@@ -28,6 +28,10 @@ This is the project's record of what is decided, done and next. Tick an item onl
 | Saved places | `localStorage`, behind one storage module | Stays on the device. A database can replace it later |
 | Offline use | The app's own files only, never bus data | Old positions must not pass for live ones |
 | Bus changes | Shown and labelled "Change buses" | "Stay onboard" is only for confirmed same-bus trips |
+| Map | MapLibre with OpenFreeMap tiles, replacing Leaflet | Free, without keys or limits, and has a dark style |
+| Location | Used only on the device, and asked for after a tap | Nobody's movements reach the server |
+| Being onboard | Phone and bus must move together for 200 m, compared at the time of each bus report | Someone at a stop is close to buses too |
+| Matching predictions | By stop ID, not sequence number | MiWay's numbers shift after the wait at Meadowvale GO |
 | Database | None for now | No current need |
 
 ## Phase 1: Investigation and architecture
@@ -91,13 +95,24 @@ This is the project's record of what is decided, done and next. Tick an item onl
 - [x] Hosting settings in the repository, and a [deployment guide](DEPLOYMENT.md)
 - [x] Connect Render and Vercel to `main`, each limited to its own folder
 - [x] First release, checked on the real addresses: live data, saved stops and opening offline
-- [x] Confirm that a merge into `main` deploys the frontend automatically
-- [ ] Confirm the same for the backend, with its next change
+- [x] Confirm that a merge into `main` deploys both automatically
 - [x] Check the installed app on a real iPhone
 - [ ] Test a rollback
 - [x] Set up the uptime monitor
 - [x] Confirm that its alerts arrive
 - [ ] Check ETA accuracy against real buses on a weekday
+
+## Phase 8: Map-first interface and rides
+
+- [x] Full-screen map with a search bar on top and a panel that swipes between three heights
+- [x] Light and dark colours, for the map too
+- [x] Search for a trip by pick-up and drop-off stops
+- [x] The phone's location on the map, and trips that start from it
+- [x] Follow a trip: stops left, next stop and times, in the panel and on the map
+- [x] Notice when the phone is on a bus
+- [x] Say which of two facing stops a bus comes to
+- [x] Keep predictions after the wait at Meadowvale GO
+- [ ] Release, and check on a real iPhone during a real ride
 
 ## Open items
 
@@ -105,5 +120,6 @@ This is the project's record of what is decided, done and next. Tick an item onl
 - [x] Confirm the uptime monitor's free limits. UptimeRobot checks every 5 minutes at most, with 50 monitors
 - [ ] Repeat the ETA comparison on a normal weekday. The recording was from a quiet evening
 - [ ] Confirm TripUpdates accuracy, and check the "has the bus left?" rule with several Route 90 buses on a normal weekday
+- [ ] Check across the fleet how often a leap of 10 minutes or more in MiWay's predictions comes true
 - [ ] Confirm that MiWay's feeds keep updating overnight, now that health checks ignore them outside service hours
 - [ ] Choose a licence for this repository

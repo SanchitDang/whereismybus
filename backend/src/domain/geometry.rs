@@ -64,6 +64,33 @@ impl RoutePath {
         (!segments.is_empty()).then_some(Self { origin, segments })
     }
 
+    /// The compass direction of travel at a distance along the line, in degrees
+    /// clockwise from north. It looks a little to each side, because a line has
+    /// many tiny bends.
+    pub fn heading_at(&self, along: f64) -> Option<f64> {
+        const LOOK: f64 = 20.0;
+        let end = self.segments.last()?;
+        let along = along.clamp(0.0, end.along + end.length);
+        let (from, to) = (self.point_at(along - LOOK)?, self.point_at(along + LOOK)?);
+        let (east, north) = (to.0 - from.0, to.1 - from.1);
+        (east.hypot(north) > 1.0).then(|| east.atan2(north).to_degrees().rem_euclid(360.0))
+    }
+
+    /// Metres east and north of the origin. Distances off either end count as
+    /// that end.
+    fn point_at(&self, along: f64) -> Option<(f64, f64)> {
+        let index = self
+            .segments
+            .partition_point(|segment| segment.along <= along)
+            .saturating_sub(1);
+        let segment = self.segments.get(index)?;
+        let share = ((along - segment.along) / segment.length).clamp(0.0, 1.0);
+        Some((
+            segment.start.0 + share * segment.vector.0,
+            segment.start.1 + share * segment.vector.1,
+        ))
+    }
+
     /// Every place where the line comes within `reach` metres of a point.
     pub fn passes(&self, point: Point, reach: f64) -> Vec<Pass> {
         let (x, y) = flat(self.origin, point);
@@ -205,6 +232,19 @@ mod tests {
             Some(vec![334.0, 890.0, 1890.0])
         );
         assert_eq!(place(&[43.503, 43.6]), None);
+    }
+
+    #[test]
+    fn knows_the_direction_of_travel() {
+        let path = there_and_back();
+        let heading = |along| path.heading_at(along).map(f64::round);
+        assert_eq!(heading(0.0), Some(0.0));
+        assert_eq!(heading(334.0), Some(0.0));
+        // The other side of the same street.
+        assert_eq!(heading(1890.0), Some(180.0));
+        assert_eq!(heading(9999.0), Some(180.0));
+        let east = RoutePath::new(&[Point(43.5, -79.75), Point(43.5, -79.74)]).unwrap();
+        assert_eq!(east.heading_at(100.0).map(f64::round), Some(90.0));
     }
 
     #[test]

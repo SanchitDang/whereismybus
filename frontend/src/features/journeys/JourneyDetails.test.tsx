@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 
-import { NOON, call, gymRide, homeRide, journeys } from '../../test/fixtures';
+import { NOON, call, gymRide, homeRide, journeys, route } from '../../test/fixtures';
 import type { JourneysResponse } from '../../types/api';
 import { JourneyDetails } from './JourneyDetails';
 
@@ -13,6 +13,9 @@ const text = (changes: Partial<JourneysResponse> = {}) =>
     <JourneyDetails
       response={journeys(changes)}
       now={NOON}
+      stops={route.stops}
+      here={null}
+      onStart={nothing}
       onSelectBus={nothing}
       onSelectStop={nothing}
     />,

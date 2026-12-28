@@ -13,6 +13,8 @@ export interface StopSummary {
 
 export interface RouteStop extends StopSummary {
   branches: Branch[];
+  /** Which way buses travel here, in degrees clockwise from north. */
+  heading: number | null;
 }
 
 export interface RouteShape {
@@ -123,10 +125,24 @@ export interface JourneysResponse {
   canceledDepartures: string[];
 }
 
+export interface TripStop extends StopSummary {
+  scheduledArrival: string;
+  /** `null` once the bus has left, and when only the schedule is known. */
+  estimatedTime: string | null;
+  estimateSource: EstimateSource | null;
+  status: CallStatus;
+}
+
 export interface TripResponse {
   id: string;
+  headsign: string;
+  branch: Branch;
   shapeId: string | null;
+  /** The bus now running this trip. */
+  vehicle: BusSummary | null;
+  stops: TripStop[];
   nextTrip: {
+    id: string;
     headsign: string;
     branch: Branch;
     scheduledDeparture: string;

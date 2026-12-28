@@ -175,7 +175,7 @@ async fn route_lists_stops_and_shapes_by_branch() {
     assert_eq!(
         body["stops"][0],
         json!({ "id": "A", "name": "Stop A", "latitude": 43.5, "longitude": -79.7,
-                "branches": ["terragar", "copenhagen"] })
+                "branches": ["terragar", "copenhagen"], "heading": 324 })
     );
     assert_eq!(body["shapes"][0]["points"][1], json!([43.6, -79.8]));
 }
@@ -241,6 +241,10 @@ async fn a_trip_shows_its_times_on_the_next_date_it_runs() {
         "2026-12-28T07:10:00-05:00"
     );
     assert_eq!(body["stops"][2]["canBoard"], false);
+    // Without live data nothing is called an estimate.
+    assert_eq!(body["stops"][1]["status"], "scheduled");
+    assert_eq!(body["stops"][1]["estimatedTime"], Value::Null);
+    assert_eq!(body["vehicle"], Value::Null);
 }
 
 #[tokio::test]
