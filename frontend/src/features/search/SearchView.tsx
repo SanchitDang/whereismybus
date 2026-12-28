@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { Icon, type IconName } from '../../components/Icon';
+import { loadRecent, saveRecent } from '../../services/preferences';
 import type { SavedPlaces } from '../../services/savedPlaces';
 import type { RouteStop } from '../../types/api';
 import type { Place } from '../../types/ui';
@@ -38,6 +39,7 @@ export function SearchView(props: Props) {
   const [to, setTo] = useState(props.draft.to);
   const [field, setField] = useState(props.draft.field);
   const [text, setText] = useState('');
+  const [recent] = useState(loadRecent);
   const inputs = { from: useRef<HTMLInputElement>(null), to: useRef<HTMLInputElement>(null) };
   const [fromInput, toInput] = [inputs.from, inputs.to];
 
@@ -53,6 +55,7 @@ export function SearchView(props: Props) {
   const choose = (place: Place) => {
     const [nextFrom, nextTo] = field === 'from' ? [place, to] : [start, place];
     setText('');
+    if (!place.here) saveRecent(place);
     if (field === 'from') setFrom(place);
     else setTo(place);
     const ready = nextFrom && nextTo && nextFrom.stopIds.length > 0;
@@ -99,10 +102,18 @@ export function SearchView(props: Props) {
       .every((word) => name.includes(word));
   };
   const other = field === 'from' ? to : from;
+  // Only stops still on the route, as schedules change.
+  const recents: Suggestion[] = recent
+    .filter(({ stopIds }) => stops.some((stop) => stop.id === stopIds[0]))
+    .filter((place) => ![...saved, ...terminal].some((item) => samePlace(item.place, place)))
+    .map((place) => ({ icon: 'recent', place }));
+  const isRecent = (place: Place) =>
+    text === '' && recents.some((item) => samePlace(item.place, place));
   const suggestions = [
-    ...[...saved, ...terminal].filter(matches),
+    ...[...saved, ...(text === '' ? recents : []), ...terminal].filter(matches),
     ...searchPlaces(text, stops)
       .filter((place) => terminalStopId === null || !place.stopIds.includes(terminalStopId))
+      .filter((place) => !isRecent(place))
       .map((place): Suggestion => ({ icon: 'stop', place })),
   ].filter(({ place }) => !samePlace(other, place));
 
@@ -192,18 +203,20 @@ export function SearchView(props: Props) {
                 <span>{place.detail}</span>
               </span>
             </button>
-            {place.stopIds[0] && icon === 'stop' && place.stopIds[0] !== terminalStopId && (
-              <button
-                type="button"
-                className="button"
-                aria-label={`Departures from ${place.label}`}
-                onClick={() => {
-                  if (place.stopIds[0]) onOpenStop(place.stopIds[0]);
-                }}
-              >
-                Times
-              </button>
-            )}
+            {place.stopIds[0] &&
+              (icon === 'stop' || icon === 'recent') &&
+              place.stopIds[0] !== terminalStopId && (
+                <button
+                  type="button"
+                  className="button"
+                  aria-label={`Departures from ${place.label}`}
+                  onClick={() => {
+                    if (place.stopIds[0]) onOpenStop(place.stopIds[0]);
+                  }}
+                >
+                  Times
+                </button>
+              )}
           </li>
         ))}
         {suggestions.length === 0 && (

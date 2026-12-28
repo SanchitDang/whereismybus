@@ -113,6 +113,8 @@ This is the project's record of what is decided, done and next. Tick an item onl
 - [x] Say which of two facing stops a bus comes to
 - [x] Keep predictions after the wait at Meadowvale GO
 - [x] Release, checked on the real addresses
+- [x] Follow Google Maps' transport screens: start and end card, list of trips, one trip step by step with stops that unfold, Start and End always in reach, and a strip that leads back to the trip
+- [x] Recently searched stops
 - [ ] Check on a real iPhone during a real ride
 
 ## Open items

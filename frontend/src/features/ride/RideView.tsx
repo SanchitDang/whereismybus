@@ -1,12 +1,11 @@
 import { StopSide } from '../../components/StopSide';
 import type { RouteStop, TripResponse } from '../../types/api';
 import type { ActiveRide, Position } from '../../types/ui';
-import { busNumber, shortHeadsign } from '../../utils/live';
+import { busNumber } from '../../utils/live';
 import { metersBetween } from '../../utils/places';
 import { type RideState, arrivalAt, expectedAt, waitsAt } from '../../utils/ride';
 import { formatTime, minutesUntil } from '../../utils/time';
-import { expected, lastRide } from '../journeys/JourneyDetails';
-import { StopList } from './StopList';
+import { Itinerary, expected, lastRide } from '../journeys/Itinerary';
 
 interface Props {
   ride: ActiveRide;
@@ -19,18 +18,15 @@ interface Props {
   problem: string | null;
   /** Whether the phone was seen moving with this bus. */
   confirmedByPhone: boolean;
-  onBoarded: (boarded: boolean) => void;
-  onFindNext: () => void;
   onSelectBus: (id: string) => void;
   onSelectStop: (id: string) => void;
-  onEnd: () => void;
 }
 
 const AT_STOP_METERS = 60;
 
 export function RideView(props: Props) {
   const { ride, state, trips, stops, now, here, problem, confirmedByPhone } = props;
-  const { onBoarded, onFindNext, onSelectBus, onSelectStop, onEnd } = props;
+  const { onSelectBus, onSelectStop } = props;
   const { journey } = ride;
   const { leg, phase } = state;
   const current = journey.rides[leg] ?? journey.rides[0];
@@ -43,12 +39,6 @@ export function RideView(props: Props) {
   const vehicle = trip?.vehicle ?? null;
   const changesNext = leg === 0 && journey.transfer === 'change_buses';
   const getOff = changesNext ? current.alight.stop : final.stop;
-
-  const notes = new Map<string, string>();
-  if (phase.kind !== 'riding') notes.set(current.board.stop.id, 'Get on here');
-  if (leg === journey.rides.length - 1 || changesNext) {
-    notes.set(getOff.id, changesNext ? 'Change buses here' : 'Get off here');
-  } else notes.set(current.alight.stop.id, 'Stay onboard');
 
   const atNext =
     phase.kind === 'riding' && phase.next !== null && here !== null
@@ -77,20 +67,6 @@ export function RideView(props: Props) {
           </p>
           <h3>Wait at {current.board.stop.name}</h3>
           <StopSide stopId={current.board.stop.id} stops={stops} warn />
-          <div className="actions">
-            <button
-              type="button"
-              className="button primary"
-              onClick={() => {
-                onBoarded(true);
-              }}
-            >
-              I&apos;m on the bus
-            </button>
-            <button type="button" className="button" onClick={onEnd}>
-              End trip
-            </button>
-          </div>
         </>
       )}
 
@@ -100,20 +76,6 @@ export function RideView(props: Props) {
             The bus has left your stop
           </p>
           <p className="ride-sub">Are you on it?</p>
-          <div className="actions">
-            <button
-              type="button"
-              className="button primary"
-              onClick={() => {
-                onBoarded(true);
-              }}
-            >
-              Yes, I&apos;m on it
-            </button>
-            <button type="button" className="button" onClick={onFindNext}>
-              No, find the next bus
-            </button>
-          </div>
         </>
       )}
 
@@ -149,22 +111,6 @@ export function RideView(props: Props) {
               </span>
             </p>
           )}
-          <div className="actions">
-            {!confirmedByPhone && (
-              <button
-                type="button"
-                className="button"
-                onClick={() => {
-                  onBoarded(false);
-                }}
-              >
-                I&apos;m not on it
-              </button>
-            )}
-            <button type="button" className="button" onClick={onEnd}>
-              End trip
-            </button>
-          </div>
         </>
       )}
 
@@ -174,57 +120,39 @@ export function RideView(props: Props) {
             You should be at your stop
           </p>
           <p className="ride-sub">The bus has passed {final.stop.name}.</p>
-          <div className="actions">
-            <button type="button" className="button primary" onClick={onEnd}>
-              End trip
-            </button>
-          </div>
         </>
       )}
 
       {phase.kind === 'riding' && confirmedByPhone && (
         <p className="hint">Your phone is moving with this bus.</p>
       )}
-      <div className="ride-bus">
-        <span className="headsign">{shortHeadsign(current.headsign)}</span>
-        {vehicle && (
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              onSelectBus(vehicle.id);
-            }}
-          >
-            Bus {busNumber(vehicle)}
-          </button>
-        )}
-      </div>
-      {trip && (
-        <StopList
-          tripStops={until(trip, current.alight.stop.id)}
-          stops={stops}
-          nextId={phase.kind === 'riding' ? (phase.next?.id ?? null) : null}
-          notes={notes}
-          action="Show"
-          onSelect={onSelectStop}
-        />
+      {vehicle && (
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            onSelectBus(vehicle.id);
+          }}
+        >
+          Show bus {busNumber(vehicle)}
+        </button>
       )}
-      {leg === 0 && journey.rides[1] && trips[1] && (
-        <>
-          <h3 data-branch={journey.rides[1].branch}>
-            {journey.transfer === 'stay_onboard' ? 'Then, on the same bus: ' : 'Then change to '}
-            <span className="headsign">{shortHeadsign(journey.rides[1].headsign)}</span>
-          </h3>
-          <StopList
-            tripStops={until(trips[1], final.stop.id)}
-            stops={stops}
-            nextId={null}
-            notes={new Map([[final.stop.id, 'Get off here']])}
-            action="Show"
-            onSelect={onSelectStop}
-          />
-        </>
-      )}
+      <Itinerary
+        journey={journey}
+        trips={trips}
+        isUnderWay
+        stops={stops}
+        now={now}
+        here={phase.kind === 'waiting' && leg === 0 ? here : null}
+        marker={
+          phase.kind === 'riding' && phase.next
+            ? { leg, stopId: phase.next.id, isThere: atNext }
+            : null
+        }
+        others={[]}
+        onPick={() => undefined}
+        onSelectStop={onSelectStop}
+      />
     </section>
   );
 }
@@ -232,9 +160,4 @@ export function RideView(props: Props) {
 const endOf = (trip: TripResponse, fallback: string) => {
   const last = trip.stops.at(-1);
   return last ? expectedAt(last) : fallback;
-};
-
-const until = (trip: TripResponse, stopId: string) => {
-  const end = trip.stops.findIndex((stop) => stop.id === stopId);
-  return end < 0 ? trip.stops : trip.stops.slice(0, end + 1);
 };

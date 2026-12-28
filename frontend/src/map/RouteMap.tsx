@@ -68,7 +68,7 @@ const STYLES = {
   dark: 'https://tiles.openfreemap.org/styles/dark',
 };
 /** Room for labels, the location button and the map's credits. */
-const MARGIN = { top: 28, bottom: 64, left: 40, right: 56 };
+const MARGIN = { top: 48, bottom: 64, left: 40, right: 56 };
 const at = ({ latitude, longitude }: Position): [number, number] => [longitude, latitude];
 
 const blankStyle = (isDark: boolean) => ({
@@ -78,7 +78,7 @@ const blankStyle = (isDark: boolean) => ({
     {
       id: 'background',
       type: 'background' as const,
-      paint: { 'background-color': isDark ? '#1a2530' : '#eef2f5' },
+      paint: { 'background-color': isDark ? '#1b2338' : '#eef2f5' },
     },
   ],
 });
@@ -229,7 +229,7 @@ export function RouteMap(props: Props) {
     void map.getSource<GeoJSONSource>('lines')?.setData(collection(lines));
 
     const ink = isDark ? '#e8eef4' : '#102a43';
-    const surface = isDark ? '#18222d' : '#ffffff';
+    const surface = isDark ? '#131418' : '#ffffff';
     const stops = route.stops
       .filter(
         (stop) =>
@@ -259,6 +259,7 @@ export function RouteMap(props: Props) {
             heading: stop.heading ?? 0,
             // Always shown where it matters, and for others when zoomed in.
             directed: stop.heading !== null && strong ? 1 : 0,
+            named: stopsAhead?.has(stop.id) === true,
             hasHeading: stop.heading !== null,
             order: selected ? 3 : terminal ? 2 : marked ? 1 : 0,
           },
@@ -400,7 +401,7 @@ function addLayers(map: GlMap, isDark: boolean) {
     },
   });
 
-  const image = directionImage(isDark ? '#e8eef4' : '#102a43', isDark ? '#18222d' : '#ffffff');
+  const image = directionImage(isDark ? '#e8eef4' : '#102a43', isDark ? '#131418' : '#ffffff');
   if (image) {
     map.addImage('direction', image, { pixelRatio: 2 });
     // The arrow sits on the side of the stop that buses leave towards.
@@ -432,6 +433,7 @@ function addLayers(map: GlMap, isDark: boolean) {
       type: 'symbol',
       source: 'stops',
       minzoom: 15.5,
+      filter: ['!', ['get', 'named']],
       layout: {
         'text-field': ['get', 'name'],
         'text-font': ['Noto Sans Regular'],
@@ -442,7 +444,28 @@ function addLayers(map: GlMap, isDark: boolean) {
       },
       paint: {
         'text-color': isDark ? '#e8eef4' : '#102a43',
-        'text-halo-color': isDark ? '#18222d' : '#ffffff',
+        'text-halo-color': isDark ? '#131418' : '#ffffff',
+        'text-halo-width': 1.5,
+      },
+    });
+    map.addLayer({
+      id: 'ride-names',
+      type: 'symbol',
+      source: 'stops',
+      minzoom: 12.5,
+      filter: ['get', 'named'],
+      layout: {
+        'text-field': ['get', 'name'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 12,
+        'text-variable-anchor': ['left', 'right'],
+        'text-radial-offset': 1.1,
+        'text-justify': 'auto',
+        'text-max-width': 9,
+      },
+      paint: {
+        'text-color': isDark ? '#e8eef4' : '#102a43',
+        'text-halo-color': isDark ? '#131418' : '#ffffff',
         'text-halo-width': 1.5,
       },
     });

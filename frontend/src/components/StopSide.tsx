@@ -13,7 +13,7 @@ interface Props {
 export function StopSide({ stopId, stops, warn = false }: Props) {
   const stop = stops.find((item) => item.id === stopId);
   const side = sideOf(stop);
-  const others = warn && stop ? stopsBeside(stop, stops) : [];
+  const others = warn && stop && side !== null ? stopsBeside(stop, stops) : [];
   return (
     <span className="stop-side">
       {side !== null && stop?.heading != null && <Icon name="direction" turn={stop.heading} />}

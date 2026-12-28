@@ -4,7 +4,7 @@ import { type Theme, loadTheme, saveTheme } from '../services/preferences';
 import { useMedia } from './useMedia';
 
 /** Matches the surfaces in styles.css. It colours the phone's status bar. */
-const STATUS_BAR = { light: '#ffffff', dark: '#18222d' };
+const STATUS_BAR = { light: '#ffffff', dark: '#131418' };
 
 export function useTheme() {
   const [theme, setTheme] = useState(loadTheme);
