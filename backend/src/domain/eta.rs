@@ -250,12 +250,28 @@ fn read_prediction(
     moment: Moment,
     place: Place,
 ) -> Outlook {
+    // Match by stop, not by number: MiWay's feed lists a long wait as two calls,
+    // so its numbers run ahead of the schedule's after it. Only a trip that
+    // calls twice at one stop needs the numbers.
     let here = visit.stop_time;
-    let at_stop = prediction.stops.iter().find(|stop| {
-        stop.sequence
-            .is_none_or(|sequence| sequence == here.sequence)
-            && stop.stop_id.as_ref() == Some(&here.stop_id)
+    let calls = &visit.trip.stop_times;
+    let calls_twice = calls
+        .iter()
+        .filter(|call| call.stop_id == here.stop_id)
+        .count()
+        > 1;
+    let mut matching = prediction.stops.iter().filter(|stop| {
+        stop.stop_id.as_ref() == Some(&here.stop_id)
+            && (!calls_twice
+                || stop
+                    .sequence
+                    .is_none_or(|sequence| sequence == here.sequence))
     });
+    // Of two calls, the first is the arrival and the last is the departure.
+    let at_stop = match moment {
+        Moment::Arrival => matching.next(),
+        Moment::Departure => matching.next_back(),
+    };
     match at_stop {
         Some(stop) if stop.skipped => Outlook::Canceled,
         Some(stop) => {
@@ -277,9 +293,12 @@ fn read_prediction(
         // The list starts later on, so this stop is done.
         None if prediction
             .stops
-            .first()
-            .and_then(|next| next.sequence)
-            .is_some_and(|next| next > here.sequence) =>
+            .iter()
+            .find_map(|stop| {
+                let id = stop.stop_id.as_ref()?;
+                calls.iter().position(|call| call.stop_id == *id)
+            })
+            .is_some_and(|next| next > visit.index) =>
         {
             Outlook::Passed
         }
@@ -404,6 +423,25 @@ mod tests {
             outlook.outlook("t1", 1),
             estimated("12:13:00", Source::Miway)
         );
+    }
+
+    /// MiWay lists the wait at Meadowvale GO as an arrival and a departure.
+    #[test]
+    fn keeps_predictions_after_a_stop_listed_twice() {
+        let twice = |index| {
+            Scene::new()
+                .predict(|p| {
+                    let mut leaving = p.stops[1].clone();
+                    leaving.departure = Some(at("12:17:00"));
+                    p.stops.insert(2, leaving);
+                    for (number, stop) in p.stops.iter_mut().enumerate() {
+                        stop.sequence = Some(number as u32);
+                    }
+                })
+                .outlook("t1", index)
+        };
+        assert_eq!(twice(1), estimated("12:17:00", Source::Miway));
+        assert_eq!(twice(2), estimated("12:23:00", Source::Miway));
     }
 
     #[test]

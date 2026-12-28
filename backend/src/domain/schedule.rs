@@ -291,6 +291,32 @@ impl Schedule {
         self.layouts.get(*self.trip_index.get(trip)?)?.as_deref()
     }
 
+    /// Which way buses travel at a stop, in degrees clockwise from north. This
+    /// tells apart two stops that face each other. `None` if trips disagree.
+    pub fn heading_at(&self, stop: &StopId) -> Option<f64> {
+        const LARGEST_DIFFERENCE: f64 = 60.0;
+        let mut headings = self
+            .data
+            .trips
+            .iter()
+            .zip(&self.layouts)
+            .filter_map(|(trip, layout)| Some((trip, layout.as_ref()?)))
+            .flat_map(|(trip, layout)| {
+                trip.stop_times
+                    .iter()
+                    .zip(&layout.stops)
+                    .filter(|(stop_time, _)| stop_time.stop_id == *stop)
+                    .filter_map(|(_, &along)| layout.path.heading_at(along))
+            });
+        let first = headings.next()?;
+        headings
+            .all(|other| {
+                let turn = (other - first).abs();
+                turn.min(360.0 - turn) <= LARGEST_DIFFERENCE
+            })
+            .then_some(first)
+    }
+
     /// Every trip that runs on a date.
     pub fn trips_on(&self, date: NaiveDate) -> impl Iterator<Item = &Trip> {
         self.data
