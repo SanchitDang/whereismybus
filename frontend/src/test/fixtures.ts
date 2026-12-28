@@ -5,6 +5,8 @@ import type {
   JourneysResponse,
   Ride,
   RouteResponse,
+  TripResponse,
+  TripStop,
   Vehicle,
 } from '../types/api';
 
@@ -73,12 +75,40 @@ export const route: RouteResponse = {
   scheduleValidTo: '2027-02-21',
   terminalStopId: '2244',
   stops: [
-    { ...stop, branches: ['terragar', 'copenhagen'] },
-    { ...stop, id: '2274', name: 'Copenhagen Rd', branches: ['copenhagen'] },
-    { ...stop, id: '4531', name: 'Rosehurst Dr', latitude: 43.57, branches: ['terragar'] },
-    { ...stop, id: '2208', name: 'Canberra Rd', latitude: 43.6, branches: ['copenhagen'] },
+    { ...stop, branches: ['terragar', 'copenhagen'], heading: null },
+    {
+      ...stop,
+      id: '2274',
+      name: 'Copenhagen Rd',
+      latitude: 43.59,
+      branches: ['copenhagen'],
+      heading: 90,
+    },
+    {
+      ...stop,
+      id: '4531',
+      name: 'Rosehurst Dr',
+      latitude: 43.57,
+      branches: ['terragar'],
+      heading: 180,
+    },
+    {
+      ...stop,
+      id: '2208',
+      name: 'Canberra Rd',
+      latitude: 43.6,
+      branches: ['copenhagen'],
+      heading: 135,
+    },
     // Across the street from the one before, about 22 m away.
-    { ...stop, id: '2281', name: 'Canberra Rd', latitude: 43.6002, branches: ['copenhagen'] },
+    {
+      ...stop,
+      id: '2281',
+      name: 'Canberra Rd',
+      latitude: 43.6002,
+      branches: ['copenhagen'],
+      heading: 315,
+    },
   ],
   shapes: [],
 };
@@ -127,3 +157,58 @@ export const journeys = (changes: Partial<JourneysResponse> = {}): JourneysRespo
   canceledDepartures: [],
   ...changes,
 });
+
+const tripStop = (id: string, name: string, clock: string): TripStop => ({
+  ...(route.stops.find((item) => item.id === id) ?? stop),
+  id,
+  name,
+  scheduledArrival: `2026-12-24T${clock}:00-05:00`,
+  estimatedTime: null,
+  estimateSource: null,
+  status: 'scheduled',
+});
+
+/** Trip `t1` once a bus has left its first `passed` stops, and `t2` after it. */
+export const trip = (id: string, passed: number | null): TripResponse => {
+  const isFirst = id === 't1';
+  const stops = isFirst
+    ? [
+        tripStop('2244', 'Platform B', '11:58'),
+        tripStop('4531', 'Rosehurst Dr', '12:18'),
+        tripStop('4532', 'Waterfall Cres', '12:20'),
+        tripStop('6002', 'Drop Off', '12:30'),
+      ]
+    : [
+        tripStop('2244', 'Platform B', '12:35'),
+        tripStop('2274', 'Copenhagen Rd', '12:40'),
+        tripStop('2208', 'Canberra Rd', '12:44'),
+      ];
+  return {
+    id,
+    headsign: isFirst ? '90 W Terragar To Meadowvale' : '90 E Copenhagen To Meadowvale',
+    branch: isFirst ? 'terragar' : 'copenhagen',
+    shapeId: null,
+    vehicle: passed === null ? null : { id: '4458', label: '2458', freshness: 'live' },
+    stops: stops.map((item, index) =>
+      passed === null
+        ? item
+        : index < passed
+          ? { ...item, status: 'departed' }
+          : {
+              ...item,
+              status: 'predicted',
+              estimateSource: 'miway',
+              estimatedTime: item.scheduledArrival,
+            },
+    ),
+    nextTrip: isFirst
+      ? {
+          id: 't2',
+          headsign: '90 E Copenhagen To Meadowvale',
+          branch: 'copenhagen',
+          scheduledDeparture: '2026-12-24T12:35:00-05:00',
+          stayOnboard: true,
+        }
+      : null,
+  };
+};

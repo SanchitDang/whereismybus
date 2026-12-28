@@ -1,210 +1,534 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { BranchFilter } from './components/BranchFilter';
-import { Header } from './components/Header';
+import { Icon } from './components/Icon';
 import { Loading } from './components/Loading';
 import { Notice } from './components/Notice';
-import { StopSelect } from './components/StopSelect';
+import { Sheet, type Snap } from './components/Sheet';
+import { TopBar } from './components/TopBar';
 import { BusDetails } from './features/buses/BusDetails';
 import { BusList } from './features/buses/BusList';
-import { Departures } from './features/stops/Departures';
-import { StopDetails } from './features/stops/StopDetails';
+import { JourneyView } from './features/journeys/JourneyView';
 import { PlacesForm } from './features/journeys/PlacesForm';
 import { Trips } from './features/journeys/Trips';
+import { RideView } from './features/ride/RideView';
+import { type Draft, SearchView } from './features/search/SearchView';
+import { LocationDenied, Settings } from './features/settings/Settings';
+import { Departures } from './features/stops/Departures';
+import { StopDetails } from './features/stops/StopDetails';
+import { useBusWithPhone } from './hooks/useBusWithPhone';
+import { useLocation } from './hooks/useLocation';
+import { useMedia } from './hooks/useMedia';
 import { useNow } from './hooks/useNow';
 import { usePolling } from './hooks/usePolling';
 import { useSavedPlaces } from './hooks/useSavedPlaces';
-import { RouteMap, type SavedStops } from './map/RouteMap';
-import { fetchRoute, fetchTrip, fetchVehicles } from './services/api';
-import type { TripResponse } from './types/api';
-import type { BranchChoice, Selection } from './types/ui';
+import { useTheme } from './hooks/useTheme';
+import { useTrip } from './hooks/useTrip';
+import { RouteMap } from './map/RouteMap';
+import { useMapFocus } from './map/useMapFocus';
+import { fetchRoute, fetchVehicles } from './services/api';
+import { loadRide, saveRide } from './services/preferences';
+import type { Journey, TripResponse } from './types/api';
+import type { ActiveRide, BranchChoice, Place, Position, Selection, View } from './types/ui';
 import { canInstallOnApple } from './utils/install';
-import { agedVehicles } from './utils/live';
+import { agedVehicles, busNumber } from './utils/live';
+import { metersBetween, placeHere, placeOf } from './utils/places';
+import { isLeft, rideState } from './utils/ride';
 
 const REFRESH_MS = 15_000;
-/** The City asks everyone who passes on its data to pass on these terms too. */
-const DATA_TERMS_URL = 'https://www.mississauga.ca/file/COM/CityOfMississaugaTermsOfUse.pdf';
+/** An older reading no longer says where the phone is. */
+const FIX_EXPIRES_MS = 60_000;
+const NEAR_METERS = 800;
+/** Matches the layout rules in styles.css. */
+const COLUMN = '(min-width: 52rem), (max-height: 30rem) and (min-width: 36rem)';
+const HOME: View = { kind: 'home' };
 
 export function App() {
   const now = useNow();
   const route = usePolling(fetchRoute, null);
   const live = usePolling(fetchVehicles, REFRESH_MS);
-  const [branch, setBranch] = useState<BranchChoice>('all');
-  const [selection, setSelection] = useState<Selection | null>(null);
+  const location = useLocation();
+  const theme = useTheme();
+  const isColumn = useMedia(COLUMN);
   const { places, update: updatePlaces } = useSavedPlaces();
-  const [editingPlaces, setEditingPlaces] = useState(false);
-  const hasTrips = places.home.length > 0 && places.gym.length > 0;
 
-  const selectBus = useCallback((id: string) => {
-    setSelection({ kind: 'bus', id });
+  const [branch, setBranch] = useState<BranchChoice>('all');
+  const [ride, setRide] = useState<ActiveRide | null>(() => loadRide(Date.now()));
+  const [views, setViews] = useState<View[]>(() => (ride ? [HOME, { kind: 'ride' }] : [HOME]));
+  const [snap, setSnap] = useState<Snap>('half');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [shown, setShown] = useState<Journey | null>(null);
+  const [following, setFollowing] = useState(true);
+  /** Counts presses of the location button. Each one moves the map again. */
+  const [located, setLocated] = useState(0);
+  const view = views.at(-1) ?? HOME;
+
+  useEffect(() => {
+    saveRide(ride);
+  }, [ride]);
+
+  const open = useCallback((next: View) => {
+    setViews((previous) => {
+      const top = previous.at(-1);
+      // Going from bus to bus or stop to stop should not need many steps back.
+      return top?.kind === next.kind ? [...previous.slice(0, -1), next] : [...previous, next];
+    });
+    setSnap('half');
+    setLocated(0);
   }, []);
-  const selectStop = useCallback((id: string) => {
-    setSelection({ kind: 'stop', id });
+  const close = useCallback(() => {
+    setViews((previous) => (previous.length > 1 ? previous.slice(0, -1) : previous));
+    setLocated(0);
   }, []);
-  const close = () => {
-    setSelection(null);
-  };
+  const selectBus = useCallback(
+    (id: string) => {
+      open({ kind: 'bus', id });
+    },
+    [open],
+  );
+  const selectStop = useCallback(
+    (id: string) => {
+      open({ kind: 'stop', id });
+    },
+    [open],
+  );
+  const explore = useCallback(() => {
+    setFollowing(false);
+  }, []);
 
   // Ages change every second, but the map only needs a change every ten.
   const mapTime = Math.floor(now / 10_000) * 10_000;
-  const visibleAt = useCallback(
+  const allAt = useCallback(
     (time: number) =>
-      live.data && live.receivedAt !== null
-        ? agedVehicles(live.data, live.receivedAt, time).filter(
-            (vehicle) => branch === 'all' || vehicle.branch === branch,
-          )
-        : [],
-    [live.data, live.receivedAt, branch],
+      live.data && live.receivedAt !== null ? agedVehicles(live.data, live.receivedAt, time) : [],
+    [live.data, live.receivedAt],
   );
-  const mapVehicles = useMemo(() => visibleAt(mapTime), [visibleAt, mapTime]);
-  const vehicles = visibleAt(now);
+  const inBranch = useCallback(
+    (vehicle: { branch: string }) => branch === 'all' || vehicle.branch === branch,
+    [branch],
+  );
+  const mapVehicles = useMemo(() => allAt(mapTime).filter(inBranch), [allAt, mapTime, inBranch]);
+  const allVehicles = allAt(now);
+  const vehicles = allVehicles.filter(inBranch);
 
-  const bus = selection?.kind === 'bus' ? vehicles.find((item) => item.id === selection.id) : null;
-  const stop =
-    selection?.kind === 'stop'
-      ? route.data?.stops.find((item) => item.id === selection.id)
-      : undefined;
-  const trip = useTrip(bus?.tripId ?? null);
+  const stops = useMemo(() => route.data?.stops ?? [], [route.data]);
+  const latestFix = location.track.at(-1) ?? null;
+  const phone = latestFix && now - latestFix.time < FIX_EXPIRES_MS ? latestFix : null;
+  const here = useMemo(() => (phone ? placeHere(phone, stops) : null), [phone, stops]);
+  const busWithPhone = useBusWithPhone(live, location.track);
 
-  const savedStops: SavedStops = useMemo(() => {
+  // The bus being looked at.
+  const bus = view.kind === 'bus' ? allVehicles.find((item) => item.id === view.id) : undefined;
+  const busTrip = useTrip(bus?.tripId ?? null, REFRESH_MS).data;
+  const followingTrip = busTrip?.nextTrip;
+  const busNextTrip = useTrip(followingTrip?.stayOnboard ? followingTrip.id : null, null).data;
+  const stop = view.kind === 'stop' ? stops.find((item) => item.id === view.id) : undefined;
+
+  // The trip under way.
+  const firstTrip = useTrip(ride?.journey.rides[0].tripId ?? null, REFRESH_MS);
+  const secondTrip = useTrip(ride?.journey.rides[1]?.tripId ?? null, REFRESH_MS);
+  const rideTrips = [firstTrip.data, secondTrip.data];
+  const state = ride && rideState(ride, rideTrips);
+  const rideBusId = state ? (rideTrips[state.leg]?.vehicle?.id ?? null) : null;
+  const confirmedByPhone = rideBusId !== null && rideBusId === busWithPhone;
+  if (ride && state && confirmedByPhone && ride.boarded[state.leg] !== true) {
+    setRide({ ...ride, boarded: withBoarded(ride, state.leg, true) });
+  }
+
+  // The trip being planned.
+  const planned = view.kind === 'journey' ? shown : null;
+  const plannedFirst = useTrip(planned?.rides[0].tripId ?? null, null).data;
+  const plannedSecond = useTrip(planned?.rides[1]?.tripId ?? null, null).data;
+
+  const savedStops = useMemo(() => {
     const labels = new Map<string, string | null>(places.favourites.map((id) => [id, null]));
     for (const [name, ids] of [
       ['Home', places.home],
       ['Gym', places.gym],
     ] as const) {
-      ids.forEach((id, index) => labels.set(id, index === 0 ? name : null));
+      ids.forEach((id) => labels.set(id, name));
     }
     return labels;
   }, [places]);
-  const favourites = route.data?.stops.filter((item) => places.favourites.includes(item.id)) ?? [];
+  const isRiding = view.kind === 'ride';
+  const focus = useMapFocus({
+    view,
+    route: route.data,
+    savedStops,
+    bus,
+    busTrip,
+    journey: isRiding ? (ride?.journey ?? null) : planned,
+    first: isRiding ? firstTrip.data : plannedFirst,
+    second: isRiding ? secondTrip.data : plannedSecond,
+    ride: isRiding ? state : null,
+    phone,
+    located,
+  });
+  const rideBus = allVehicles.find((item) => item.id === rideBusId);
+  const follow =
+    following && located === 0 && isRiding && state?.phase.kind === 'riding'
+      ? (phone ?? rideBus ?? null)
+      : null;
+
+  const favourites = stops.filter((item) => places.favourites.includes(item.id));
+  const savedPlace = (name: 'home' | 'gym'): Place => ({
+    label: name === 'home' ? 'Home' : 'Gym',
+    detail: stops.find((item) => item.id === places[name][0])?.name ?? 'Saved stop',
+    stopIds: places[name],
+  });
+  const hasTrips = places.home.length > 0 && places.gym.length > 0;
+
+  const plan = (from: Place, to: Place) => {
+    setDraft(null);
+    setShown(null);
+    open({ kind: 'journey', from, to });
+  };
+  /** One tap to a saved place, from here if we know where that is. */
+  const goTo = (name: 'home' | 'gym') => {
+    const to = savedPlace(name);
+    const other = savedPlace(name === 'home' ? 'gym' : 'home');
+    const nearby = here?.stopIds.filter((id) => !to.stopIds.includes(id)) ?? [];
+    if (here && nearby.length > 0) plan({ ...here, stopIds: nearby }, to);
+    else if (other.stopIds.length > 0) plan(other, to);
+    else setDraft({ from: null, to, field: 'from' });
+  };
+  const start = (journey: Journey, boarded = false) => {
+    setRide({ journey, startedAt: Date.now(), boarded: [boarded, false] });
+    setFollowing(true);
+    setViews([HOME, { kind: 'ride' }]);
+    setSnap('half');
+    setLocated(0);
+    // Asking here, after a tap, is when it makes sense to someone.
+    if (location.status === 'off') location.turnOn();
+  };
+  const endRide = () => {
+    setRide(null);
+    setViews([HOME]);
+  };
   const toggleFavourite = (id: string) => {
     const others = places.favourites.filter((item) => item !== id);
     const removing = others.length < places.favourites.length;
     updatePlaces({ ...places, favourites: removing ? others : [...others, id] });
   };
 
+  const covered = {
+    top: isColumn ? 0 : 124,
+    bottom: isColumn ? 0 : snap === 'peek' ? 150 : Math.round(window.innerHeight * 0.5),
+    left: isColumn ? 400 : 0,
+  };
+
   return (
-    <div className="app">
-      <Header
+    <div className="app" data-snap={snap}>
+      <RouteMap
+        route={route.data}
+        vehicles={mapVehicles}
+        branch={branch}
+        selection={
+          view.kind === 'bus' || view.kind === 'stop'
+            ? view
+            : busSelection(isRiding ? rideBusId : null)
+        }
+        highlightedShapeIds={focus.shapeIds}
+        markedStops={focus.marked}
+        stopsAhead={focus.ahead}
+        phone={phone}
+        isDark={theme.isDark}
+        camera={focus.camera}
+        follow={follow}
+        covered={covered}
+        onSelect={open}
+        onExplore={explore}
+      />
+      <TopBar
+        trip={view.kind === 'journey' ? { from: view.from.label, to: view.to.label } : null}
         live={live}
+        onSearch={() => {
+          setDraft(
+            view.kind === 'journey'
+              ? { from: view.from, to: view.to, field: 'to' }
+              : { from: null, to: null, field: 'to' },
+          );
+        }}
+        onBack={close}
+        onSettings={() => {
+          open({ kind: 'settings' });
+        }}
         onRefresh={() => {
           live.refresh();
           if (!route.data) route.refresh();
         }}
-      />
-      <div className="map-area">
-        <RouteMap
-          route={route.data}
-          vehicles={mapVehicles}
-          branch={branch}
-          selection={selection}
-          highlightedShapeId={trip?.shapeId ?? null}
-          savedStops={savedStops}
-          onSelect={setSelection}
-        />
-        <BranchFilter value={branch} onChange={setBranch} />
-      </div>
-      <main className="panel">
-        {selection?.kind === 'bus' &&
-          (bus ? (
-            <BusDetails key={bus.id} vehicle={bus} trip={trip} onClose={close} />
-          ) : (
-            <>
-              <Notice title="This bus is no longer reporting">
-                It may have finished its trip, or it is on the branch you have hidden.
-              </Notice>
-              <button type="button" className="button" onClick={close}>
-                Back to all buses
+      >
+        {(['home', 'gym'] as const).map(
+          (name) =>
+            places[name].length > 0 && (
+              <button
+                key={name}
+                type="button"
+                className="chip"
+                onClick={() => {
+                  goTo(name);
+                }}
+              >
+                <Icon name={name} />
+                {name === 'home' ? 'Home' : 'Gym'}
               </button>
-            </>
-          ))}
-        {stop && (
-          <StopDetails
-            key={stop.id}
-            stop={stop}
-            now={now}
-            isFavourite={places.favourites.includes(stop.id)}
-            onToggleFavourite={() => {
-              toggleFavourite(stop.id);
-            }}
-            onClose={close}
-          />
+            ),
         )}
-        {!selection && editingPlaces && route.data && (
-          <PlacesForm
-            stops={route.data.stops}
-            places={places}
-            onSave={updatePlaces}
-            onClose={() => {
-              setEditingPlaces(false);
-            }}
-          />
+        <BranchFilter value={branch} onChange={setBranch} />
+      </TopBar>
+      <button
+        type="button"
+        className="locate"
+        aria-label="Show my location"
+        data-on={phone !== null}
+        onClick={() => {
+          if (location.status === 'off' || location.status === 'denied') location.turnOn();
+          setFollowing(true);
+          setLocated((count) => (isRiding && !following ? 0 : count + 1));
+          if (snap === 'full') setSnap('half');
+        }}
+      >
+        <Icon name="locate" />
+      </button>
+
+      <Sheet snap={snap} onSnap={setSnap}>
+        {location.status === 'denied' && !isRiding && <LocationDenied />}
+        {location.status === 'unavailable' && (
+          <p className="warning">Your location can&apos;t be found right now.</p>
         )}
-        {!selection && !editingPlaces && (
-          <>
-            {renderTrips()}
-            {favourites.length > 0 && (
-              <section>
-                <h2>Favourite stops</h2>
-                <ul className="rows">
-                  {favourites.map((item) => (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        className="favourite"
-                        onClick={() => {
-                          selectStop(item.id);
-                        }}
-                      >
-                        {item.name}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            <section>
-              <h2>Buses on the road</h2>
-              {renderBuses()}
-            </section>
-            <section>
-              <h2>Leaving Meadowvale</h2>
-              {renderMeadowvale()}
-            </section>
-            {route.data && (
-              <StopSelect
-                label="Find a stop"
-                stops={route.data.stops}
-                value=""
-                onChange={selectStop}
-              />
-            )}
-            <footer>
-              <p>Unofficial. Bus data from MiWay, checked every 15 seconds. Times are estimates.</p>
-              <a href={DATA_TERMS_URL} target="_blank" rel="noreferrer">
-                Terms of use for the City of Mississauga&apos;s data
-              </a>
-            </footer>
-          </>
-        )}
-      </main>
+        {renderView()}
+        {location.status === 'denied' && isRiding && <LocationDenied />}
+      </Sheet>
+
+      {draft && (
+        <SearchView
+          draft={draft}
+          stops={stops}
+          places={places}
+          terminalStopId={route.data?.terminalStopId ?? null}
+          here={here}
+          onLocate={location.turnOn}
+          onPlan={plan}
+          onOpenStop={(id) => {
+            setDraft(null);
+            selectStop(id);
+          }}
+          onClose={() => {
+            setDraft(null);
+          }}
+        />
+      )}
     </div>
   );
 
+  function renderView() {
+    switch (view.kind) {
+      case 'home':
+        return renderHome();
+      case 'bus':
+        return renderBus();
+      case 'stop':
+        return (
+          stop && (
+            <StopDetails
+              key={stop.id}
+              stop={stop}
+              stops={stops}
+              now={now}
+              isFavourite={places.favourites.includes(stop.id)}
+              onToggleFavourite={() => {
+                toggleFavourite(stop.id);
+              }}
+              onFrom={() => {
+                setDraft({ from: placeOf(stop, stops), to: null, field: 'to' });
+              }}
+              onTo={() => {
+                const to = placeOf(stop, stops);
+                const nearby = here?.stopIds.filter((id) => !to.stopIds.includes(id)) ?? [];
+                if (here && nearby.length > 0) plan({ ...here, stopIds: nearby }, to);
+                else setDraft({ from: null, to, field: 'from' });
+              }}
+              onClose={close}
+            />
+          )
+        );
+      case 'journey':
+        return (
+          <JourneyView
+            key={[...view.from.stopIds, 'to', ...view.to.stopIds].join()}
+            from={view.from}
+            to={view.to}
+            now={now}
+            stops={stops}
+            here={phone}
+            onShow={setShown}
+            onSelectBus={selectBus}
+            onSelectStop={selectStop}
+            onStart={start}
+          />
+        );
+      case 'ride':
+        return (
+          ride &&
+          state && (
+            <RideView
+              ride={ride}
+              state={state}
+              trips={rideTrips}
+              stops={stops}
+              now={now}
+              here={phone}
+              problem={(firstTrip.error ?? secondTrip.error)?.message ?? null}
+              confirmedByPhone={confirmedByPhone}
+              onBoarded={(boarded) => {
+                setRide({ ...ride, boarded: withBoarded(ride, state.leg, boarded) });
+              }}
+              onFindNext={() => {
+                const { rides } = ride.journey;
+                const [from, to] = [rides[state.leg] ?? rides[0], rides.at(-1) ?? rides[0]];
+                const boardAt = stops.find((item) => item.id === from.board.stop.id);
+                const alightAt = stops.find((item) => item.id === to.alight.stop.id);
+                setRide(null);
+                setViews([HOME]);
+                if (boardAt && alightAt) plan(placeOf(boardAt, stops), placeOf(alightAt, stops));
+              }}
+              onSelectBus={selectBus}
+              onSelectStop={selectStop}
+              onEnd={endRide}
+            />
+          )
+        );
+      case 'places':
+        return (
+          route.data && (
+            <PlacesForm stops={stops} places={places} onSave={updatePlaces} onClose={close} />
+          )
+        );
+      case 'settings':
+        return (
+          <Settings
+            theme={theme.theme}
+            onTheme={theme.choose}
+            location={location}
+            onEditPlaces={() => {
+              open({ kind: 'places' });
+            }}
+            onClose={close}
+          />
+        );
+    }
+  }
+
+  function renderBus() {
+    if (view.kind !== 'bus') return null;
+    if (!bus) {
+      return (
+        <>
+          <Notice title="This bus is no longer reporting">It may have finished its trip.</Notice>
+          <button type="button" className="button" onClick={close}>
+            Back
+          </button>
+        </>
+      );
+    }
+    return (
+      <BusDetails
+        key={bus.id}
+        vehicle={bus}
+        trip={busTrip}
+        nextTrip={busNextTrip}
+        stops={stops}
+        savedStops={savedStops}
+        nearestStopId={phone && busTrip ? nearestOf(phone, busTrip) : null}
+        now={now}
+        isOnBoard={bus.id === busWithPhone}
+        onRide={(journey) => {
+          start(journey, true);
+        }}
+        onSelectStop={selectStop}
+        onClose={close}
+      />
+    );
+  }
+
+  function renderHome() {
+    const riding = busWithPhone ? allVehicles.find((item) => item.id === busWithPhone) : undefined;
+    return (
+      <>
+        {ride && (
+          <button
+            type="button"
+            className="banner"
+            onClick={() => {
+              open({ kind: 'ride' });
+            }}
+          >
+            <strong>Your trip is under way</strong>
+            <span>Tap to see the stops left</span>
+          </button>
+        )}
+        {!ride && riding && (
+          <button
+            type="button"
+            className="banner"
+            onClick={() => {
+              selectBus(riding.id);
+            }}
+          >
+            <strong>Looks like you&apos;re on bus {busNumber(riding)}</strong>
+            <span>Choose your stop to count the stops left</span>
+          </button>
+        )}
+        {renderTrips()}
+        {favourites.length > 0 && (
+          <section>
+            <h2>Favourite stops</h2>
+            <ul className="rows">
+              {favourites.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className="favourite"
+                    onClick={() => {
+                      selectStop(item.id);
+                    }}
+                  >
+                    {item.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <section>
+          <h2>Buses on the road</h2>
+          {renderBuses()}
+        </section>
+        <section>
+          <h2>Leaving Meadowvale</h2>
+          {renderMeadowvale()}
+        </section>
+      </>
+    );
+  }
+
   function renderTrips() {
     const edit = () => {
-      setEditingPlaces(true);
+      open({ kind: 'places' });
     };
     if (hasTrips) {
       return (
-        <Trips
-          key={[...places.home, 'to', ...places.gym].join()}
-          places={places}
-          now={now}
-          onEdit={edit}
-          onSelectBus={selectBus}
-          onSelectStop={selectStop}
-        />
+        <section>
+          <h2>Your trips</h2>
+          <Trips
+            key={[...places.home, 'to', ...places.gym].join()}
+            places={places}
+            now={now}
+            onOpen={(from) => {
+              plan(savedPlace(from), savedPlace(from === 'home' ? 'gym' : 'home'));
+            }}
+          />
+        </section>
       );
     }
     // The stops to choose from come with the route.
@@ -262,13 +586,23 @@ export function App() {
   }
 }
 
-/** Tells which line a bus follows and what it does next. */
-function useTrip(tripId: string | null): TripResponse | null {
-  const load = useCallback(
-    async (signal: AbortSignal) => (tripId === null ? null : fetchTrip(tripId, signal)),
-    [tripId],
-  );
-  const { data } = usePolling(load, null);
-  // Ignore the previous trip's answer while the next one loads.
-  return data?.id === tripId ? data : null;
+const busSelection = (id: string | null): Selection | null =>
+  id === null ? null : { kind: 'bus', id };
+
+/** Staying onboard carries over to the next ride, and changing buses doesn't. */
+function withBoarded(ride: ActiveRide, leg: 0 | 1, boarded: boolean): boolean[] {
+  const next = [...ride.boarded];
+  next[leg] = boarded;
+  if (!boarded && ride.journey.transfer === 'stay_onboard') next[0] = false;
+  return next;
+}
+
+/** The stop closest to the phone that this bus still has to reach. */
+function nearestOf(phone: Position, trip: TripResponse): string | null {
+  const [nearest] = trip.stops
+    .filter(isLeft)
+    .map((stop) => ({ id: stop.id, meters: metersBetween(phone, stop) }))
+    .filter(({ meters }) => meters <= NEAR_METERS)
+    .sort((a, b) => a.meters - b.meters);
+  return nearest?.id ?? null;
 }

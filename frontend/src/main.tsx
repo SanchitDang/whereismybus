@@ -1,5 +1,4 @@
 import '@fontsource-variable/overpass/wght.css';
-import 'leaflet/dist/leaflet.css';
 import './styles.css';
 
 import { StrictMode } from 'react';

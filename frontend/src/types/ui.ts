@@ -1,6 +1,46 @@
+import type { Journey } from './api';
+
 export type BranchChoice = 'all' | 'terragar' | 'copenhagen';
 
 export interface Selection {
   kind: 'bus' | 'stop';
   id: string;
 }
+
+export interface Position {
+  latitude: number;
+  longitude: number;
+}
+
+/** One reading of where this phone is. It never leaves the device. */
+export interface Fix extends Position {
+  /** By this device's clock. */
+  time: number;
+  /** Metres the reading may be off by. */
+  accuracy: number;
+}
+
+/** Somewhere a trip can start or end. */
+export interface Place {
+  label: string;
+  detail: string;
+  stopIds: string[];
+  /** Marks the place that stands for where the phone was when it was chosen. */
+  here?: boolean;
+}
+
+/** A journey that someone has started. */
+export interface ActiveRide {
+  journey: Journey;
+  startedAt: number;
+  /** Whether they are on the bus of each ride. */
+  boarded: boolean[];
+}
+
+export type View =
+  | { kind: 'home' }
+  | Selection
+  | { kind: 'journey'; from: Place; to: Place }
+  | { kind: 'ride' }
+  | { kind: 'places' }
+  | { kind: 'settings' };

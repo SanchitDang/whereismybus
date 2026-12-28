@@ -1,137 +1,286 @@
-import L from 'leaflet';
-import { useEffect, useRef } from 'react';
+import 'maplibre-gl/dist/maplibre-gl.css';
+
+import type { Feature, FeatureCollection, Point } from 'geojson';
+import {
+  AttributionControl,
+  type GeoJSONSource,
+  LngLatBounds,
+  Map as GlMap,
+  Marker,
+  setWorkerUrl,
+} from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { useEffect, useRef, useState } from 'react';
 
 import type { RouteResponse, Vehicle } from '../types/api';
-import type { BranchChoice, Selection } from '../types/ui';
-import { branchColors, busIcon, busTitle } from './markers';
+import type { BranchChoice, Fix, Position, Selection } from '../types/ui';
+import {
+  branchColors,
+  busButton,
+  directionImage,
+  drawBus,
+  labelElement,
+  phoneElement,
+} from './markers';
+import { lightenNight } from './nightColors';
 
-export type SavedStops = ReadonlyMap<string, string | null>;
+// A real file, because the security policy blocks workers made from text.
+setWorkerUrl(workerUrl);
+
+/** Where to look. The map moves only when `key` changes. */
+export interface Camera {
+  key: string;
+  points: Position[];
+}
+
+/** Space covered by the search bar and the sheet, in pixels. */
+export interface Covered {
+  top: number;
+  bottom: number;
+  left: number;
+}
 
 interface Props {
   route: RouteResponse | null;
   vehicles: Vehicle[];
   branch: BranchChoice;
   selection: Selection | null;
-  /** The route line of the selected bus, drawn stronger than the others. */
-  highlightedShapeId: string | null;
-  /** Saved stops, with a label for one stop of each place. */
-  savedStops: SavedStops;
+  /** Lines to draw stronger than the others. */
+  highlightedShapeIds: readonly string[];
+  /** Stops that matter now, with a label for some. */
+  markedStops: ReadonlyMap<string, string | null>;
+  /** When given, only these stops stand out: the ones left on a ride. */
+  stopsAhead: ReadonlySet<string> | null;
+  phone: Fix | null;
+  isDark: boolean;
+  camera: Camera | null;
+  /** Kept in view as it moves. */
+  follow: Position | null;
+  covered: Covered;
   onSelect: (selection: Selection) => void;
+  /** Someone moved the map by hand. */
+  onExplore: () => void;
 }
 
-const MEADOWVALE: L.LatLngTuple = [43.5865, -79.7705];
+const MEADOWVALE: [number, number] = [-79.7705, 43.5865];
+const STYLES = {
+  light: 'https://tiles.openfreemap.org/styles/bright',
+  dark: 'https://tiles.openfreemap.org/styles/dark',
+};
+/** Room for labels, the location button and the map's credits. */
+const MARGIN = { top: 28, bottom: 64, left: 40, right: 56 };
+const at = ({ latitude, longitude }: Position): [number, number] => [longitude, latitude];
+
+const blankStyle = (isDark: boolean) => ({
+  version: 8 as const,
+  sources: {},
+  layers: [
+    {
+      id: 'background',
+      type: 'background' as const,
+      paint: { 'background-color': isDark ? '#1a2530' : '#eef2f5' },
+    },
+  ],
+});
+
+const collection = (features: Feature[]): FeatureCollection => ({
+  type: 'FeatureCollection',
+  features,
+});
 
 /**
- * Leaflet manages its own elements outside React. Each effect below copies one
+ * MapLibre manages its own elements outside React. Each effect below copies one
  * kind of data into the map.
  */
 export function RouteMap(props: Props) {
-  const { route, vehicles, branch, selection, highlightedShapeId, savedStops, onSelect } = props;
+  const { route, vehicles, branch, selection, highlightedShapeIds, markedStops, stopsAhead } =
+    props;
+  const { phone, isDark, camera, follow, covered, onSelect, onExplore } = props;
   const container = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const busMarkers = useRef(new Map<string, L.Marker>());
-  const select = useRef(onSelect);
+  const mapRef = useRef<GlMap | null>(null);
+  const busMarkers = useRef(new Map<string, Marker>());
+  const phoneMarker = useRef<Marker | null>(null);
+  /** Counts loaded styles. A new style starts without our lines and stops. */
+  const [drawn, setDrawn] = useState(0);
+  const latest = useRef({ onSelect, onExplore, covered });
 
   useEffect(() => {
-    select.current = onSelect;
-  }, [onSelect]);
+    latest.current = { onSelect, onExplore, covered };
+  }, [onSelect, onExplore, covered]);
 
   useEffect(() => {
     if (!container.current) return;
     const markers = busMarkers.current;
-    const map = L.map(container.current, {
-      zoomControl: false,
-      zoomSnap: 0.25,
-      // Small stop dots still react to a finger that lands near them.
-      renderer: L.canvas({ tolerance: 12 }),
-    }).setView(MEADOWVALE, 14);
-    L.control.zoom({ position: 'bottomright' }).addTo(map);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-    }).addTo(map);
+    const map = new GlMap({
+      container: container.current,
+      center: MEADOWVALE,
+      zoom: 12.5,
+      minZoom: 9,
+      attributionControl: false,
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+    });
+    map.touchZoomRotate.disableRotation();
+    map.keyboard.disableRotation();
+    map.addControl(new AttributionControl({ compact: false }), 'bottom-left');
     mapRef.current = map;
 
-    // The layout changes with the window, and Leaflet can't see that itself.
-    const observer = new ResizeObserver(() => map.invalidateSize());
-    observer.observe(container.current);
+    map.on('click', ({ point }) => {
+      if (!map.getLayer('stops')) return;
+      // Small dots still react to a finger that lands near them.
+      const REACH = 14;
+      const [nearest] = map
+        .queryRenderedFeatures(
+          [
+            [point.x - REACH, point.y - REACH],
+            [point.x + REACH, point.y + REACH],
+          ],
+          { layers: ['stops'] },
+        )
+        .map((feature) => {
+          const [longitude = 0, latitude = 0] = (feature.geometry as Point).coordinates;
+          const place = map.project([longitude, latitude]);
+          return {
+            id: String(feature.properties.id),
+            distance: Math.hypot(place.x - point.x, place.y - point.y),
+          };
+        })
+        .sort((a, b) => a.distance - b.distance);
+      if (nearest) latest.current.onSelect({ kind: 'stop', id: nearest.id });
+    });
+    map.on('dragstart', () => {
+      latest.current.onExplore();
+    });
     return () => {
-      observer.disconnect();
       markers.clear();
+      phoneMarker.current = null;
       map.remove();
       mapRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    if (!mapRef.current || !route) return;
-    const bounds = L.latLngBounds(route.shapes.flatMap((shape) => shape.points));
-    if (bounds.isValid())
-      mapRef.current.fitBounds(bounds, {
-        // Leaves room for the branch filter above and the label below.
-        paddingTopLeft: [16, 64],
-        paddingBottomRight: [16, 48],
-        animate: false,
-      });
-  }, [route]);
+    const map = mapRef.current;
+    if (!map) return;
+    const url = isDark ? STYLES.dark : STYLES.light;
+    let loaded = false;
+    let isBlank = false;
+    const onLoad = () => {
+      loaded = true;
+      if (isDark) lightenNight(map);
+      addLayers(map, isDark);
+      setDrawn((count) => count + 1);
+    };
+    // Without a connection the route still shows, on a plain background.
+    const onError = () => {
+      if (loaded || map.isStyleLoaded()) return;
+      loaded = true;
+      isBlank = true;
+      map.setStyle(blankStyle(isDark), { diff: false });
+    };
+    const onOnline = () => {
+      if (!isBlank) return;
+      isBlank = false;
+      loaded = false;
+      map.setStyle(url, { diff: false });
+    };
+    map.on('style.load', onLoad);
+    map.on('error', onError);
+    window.addEventListener('online', onOnline);
+    map.setStyle(url, { diff: false });
+    return () => {
+      window.removeEventListener('online', onOnline);
+      map.off('style.load', onLoad);
+      map.off('error', onError);
+    };
+  }, [isDark]);
 
   const selectedStopId = selection?.kind === 'stop' ? selection.id : null;
   const selectedBusId = selection?.kind === 'bus' ? selection.id : null;
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !route) return;
-    const layer = L.layerGroup().addTo(map);
+    if (!map || !route || drawn === 0) return;
+    const colors = branchColors[isDark ? 'dark' : 'light'];
+    const highlights = highlightedShapeIds.length > 0;
 
-    // The highlighted line goes last, so it is drawn on top.
-    const shapes = route.shapes
-      .filter((shape) => branch === 'all' || shape.branch === branch)
-      .sort((a, b) => Number(a.id === highlightedShapeId) - Number(b.id === highlightedShapeId));
-    for (const shape of shapes) {
-      const highlighted = shape.id === highlightedShapeId;
-      L.polyline(shape.points, {
-        color: branchColors[shape.branch],
-        weight: highlighted ? 7 : 4,
-        opacity: highlightedShapeId === null || highlighted ? 0.85 : 0.25,
-        interactive: false,
-      }).addTo(layer);
-    }
+    const lines = route.shapes
+      .filter(
+        (shape) =>
+          branch === 'all' || shape.branch === branch || highlightedShapeIds.includes(shape.id),
+      )
+      .map((shape): Feature => {
+        const strong = highlightedShapeIds.includes(shape.id);
+        return {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: shape.points.map(([latitude, longitude]) => [longitude, latitude]),
+          },
+          properties: {
+            color: colors[shape.branch],
+            width: strong ? 7 : 4.5,
+            opacity: !highlights || strong ? 0.9 : 0.2,
+            order: strong ? 1 : 0,
+          },
+        };
+      });
+    void map.getSource<GeoJSONSource>('lines')?.setData(collection(lines));
 
-    // The stops that matter most go last: others lie almost on top of them.
-    const rank = (id: string) =>
-      id === selectedStopId ? 3 : id === route.terminalStopId ? 2 : savedStops.has(id) ? 1 : 0;
-    const stops = [...route.stops].sort((a, b) => rank(a.id) - rank(b.id));
-    for (const stop of stops) {
-      const isTerminal = stop.id === route.terminalStopId;
-      const selected = stop.id === selectedStopId;
-      const saved = savedStops.has(stop.id);
-      if (branch !== 'all' && !stop.branches.includes(branch) && !selected && !saved) continue;
-      const color = isTerminal ? '#102a43' : branchColors[stop.branches[0] ?? 'other'];
-      const marker = L.circleMarker([stop.latitude, stop.longitude], {
-        radius: selected ? 10 : isTerminal ? 9 : saved ? 8 : 5,
-        color: selected || saved ? '#102a43' : color,
-        weight: selected || saved ? 4 : 2,
-        fillColor: isTerminal && !selected ? color : '#ffffff',
-        fillOpacity: 1,
+    const ink = isDark ? '#e8eef4' : '#102a43';
+    const surface = isDark ? '#18222d' : '#ffffff';
+    const stops = route.stops
+      .filter(
+        (stop) =>
+          branch === 'all' ||
+          stop.branches.includes(branch) ||
+          stop.id === selectedStopId ||
+          markedStops.has(stop.id),
+      )
+      .map((stop): Feature => {
+        const terminal = stop.id === route.terminalStopId;
+        const selected = stop.id === selectedStopId;
+        const marked = markedStops.has(stop.id);
+        const strong = selected || marked;
+        const quiet = stopsAhead !== null && !stopsAhead.has(stop.id) && !strong;
+        const color = terminal || strong ? ink : colors[stop.branches[0] ?? 'other'];
+        return {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: at(stop) },
+          properties: {
+            id: stop.id,
+            name: stop.name,
+            radius: selected ? 10 : terminal || marked ? 8 : quiet ? 3 : 5,
+            color,
+            fill: terminal && !selected ? color : surface,
+            width: strong ? 4 : 2,
+            opacity: quiet ? 0.45 : 1,
+            heading: stop.heading ?? 0,
+            // Always shown where it matters, and for others when zoomed in.
+            directed: stop.heading !== null && strong ? 1 : 0,
+            hasHeading: stop.heading !== null,
+            order: selected ? 3 : terminal ? 2 : marked ? 1 : 0,
+          },
+        };
       });
-      marker.on('click', () => {
-        select.current({ kind: 'stop', id: stop.id });
-      });
-      const label = isTerminal ? 'Meadowvale' : savedStops.get(stop.id);
-      if (label) {
-        marker.bindTooltip(label, {
-          permanent: true,
-          direction: 'bottom',
-          offset: [0, 10],
-          className: 'map-label',
-        });
-      }
-      marker.addTo(layer);
-    }
+    void map.getSource<GeoJSONSource>('stops')?.setData(collection(stops));
+
+    const labels = route.stops.flatMap((stop) => {
+      const text =
+        markedStops.get(stop.id) ?? (stop.id === route.terminalStopId ? 'Meadowvale' : null);
+      return text === null
+        ? []
+        : [
+            new Marker({ element: labelElement(text), anchor: 'top', offset: [0, 12] })
+              .setLngLat(at(stop))
+              .addTo(map),
+          ];
+    });
     return () => {
-      layer.remove();
+      labels.forEach((label) => label.remove());
     };
-  }, [route, branch, highlightedShapeId, savedStops, selectedStopId]);
+  }, [route, branch, highlightedShapeIds, markedStops, stopsAhead, selectedStopId, isDark, drawn]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -144,37 +293,158 @@ export function RouteMap(props: Props) {
       markers.delete(id);
     }
     for (const vehicle of vehicles) {
-      const position: L.LatLngTuple = [vehicle.latitude, vehicle.longitude];
-      const icon = busIcon(vehicle, vehicle.id === selectedBusId);
       let marker = markers.get(vehicle.id);
-      if (marker) {
-        marker.setLatLng(position).setIcon(icon);
-      } else {
-        marker = L.marker(position, { icon, zIndexOffset: 1000 }).addTo(map);
-        marker.on('click keypress', (event) => {
-          const key = (event as L.LeafletKeyboardEvent).originalEvent.key as string | undefined;
-          if (key && key !== 'Enter' && key !== ' ') return;
-          select.current({ kind: 'bus', id: vehicle.id });
+      if (!marker) {
+        const button = busButton(() => {
+          latest.current.onSelect({ kind: 'bus', id: vehicle.id });
         });
+        marker = new Marker({ element: button });
         markers.set(vehicle.id, marker);
       }
-      marker.getElement()?.setAttribute('aria-label', busTitle(vehicle));
+      marker.setLngLat(at(vehicle)).addTo(map);
+      drawBus(marker.getElement(), vehicle, vehicle.id === selectedBusId);
     }
   }, [vehicles, selectedBusId]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (!phone) {
+      phoneMarker.current?.remove();
+      phoneMarker.current = null;
+      return;
+    }
+    phoneMarker.current ??= new Marker({ element: phoneElement() });
+    phoneMarker.current.setLngLat(at(phone)).addTo(map);
+  }, [phone]);
+
   // Move only when something new is chosen, never on a refresh: that would pull
   // the map away from someone who is exploring it.
-  const latest = useRef({ route, vehicles });
+  const cameraKey = camera?.key ?? null;
+  const cameraRef = useRef(camera);
   useEffect(() => {
-    latest.current = { route, vehicles };
-  }, [route, vehicles]);
+    cameraRef.current = camera;
+  }, [camera]);
   useEffect(() => {
-    if (!selection || !mapRef.current) return;
-    const places =
-      selection.kind === 'bus' ? latest.current.vehicles : (latest.current.route?.stops ?? []);
-    const place = places.find((item) => item.id === selection.id);
-    if (place) mapRef.current.panTo([place.latitude, place.longitude]);
-  }, [selection]);
+    const map = mapRef.current;
+    const points = cameraRef.current?.points ?? [];
+    const [first] = points;
+    if (!map || cameraKey === null || !first) return;
+    const bounds = points.reduce((all, point) => all.extend(at(point)), new LngLatBounds());
+    map.fitBounds(bounds, {
+      padding: padding(latest.current.covered),
+      maxZoom: 15.5,
+      duration: 600,
+    });
+  }, [cameraKey]);
+
+  const followed = follow ? `${follow.latitude},${follow.longitude}` : null;
+  useEffect(() => {
+    if (followed === null) return;
+    const [latitude = 0, longitude = 0] = followed.split(',').map(Number);
+    const map = mapRef.current;
+    map?.easeTo({
+      center: [longitude, latitude],
+      zoom: Math.max(map.getZoom(), 14.5),
+      padding: padding(latest.current.covered),
+      duration: 800,
+    });
+  }, [followed]);
 
   return <div ref={container} className="map" role="region" aria-label="Map of Route 90" />;
+}
+
+const padding = ({ top, bottom, left }: Covered) => ({
+  top: top + MARGIN.top,
+  bottom: bottom + MARGIN.bottom,
+  left: left + MARGIN.left,
+  right: MARGIN.right,
+});
+
+function addLayers(map: GlMap, isDark: boolean) {
+  if (map.getSource('lines')) return;
+  const empty = { type: 'geojson' as const, data: collection([]) };
+  map.addSource('lines', empty);
+  map.addSource('stops', empty);
+  map.addLayer({
+    id: 'lines',
+    type: 'line',
+    source: 'lines',
+    layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'order'] },
+    paint: {
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
+      'line-opacity': ['get', 'opacity'],
+    },
+  });
+  map.addLayer({
+    id: 'stops',
+    type: 'circle',
+    source: 'stops',
+    layout: { 'circle-sort-key': ['get', 'order'] },
+    paint: {
+      'circle-radius': [
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        12,
+        ['*', 0.6, ['get', 'radius']],
+        15,
+        ['get', 'radius'],
+      ],
+      'circle-color': ['get', 'fill'],
+      'circle-opacity': ['get', 'opacity'],
+      'circle-stroke-color': ['get', 'color'],
+      'circle-stroke-opacity': ['get', 'opacity'],
+      'circle-stroke-width': ['get', 'width'],
+    },
+  });
+
+  const image = directionImage(isDark ? '#e8eef4' : '#102a43', isDark ? '#18222d' : '#ffffff');
+  if (image) {
+    map.addImage('direction', image, { pixelRatio: 2 });
+    // The arrow sits on the side of the stop that buses leave towards.
+    const arrow = {
+      type: 'symbol' as const,
+      source: 'stops',
+      layout: {
+        'icon-image': 'direction',
+        'icon-rotate': ['get', 'heading'] as ['get', string],
+        'icon-rotation-alignment': 'map' as const,
+        'icon-offset': [0, -20] as [number, number],
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+      },
+    };
+    map.addLayer({ ...arrow, id: 'marked-directions', filter: ['==', ['get', 'directed'], 1] });
+    map.addLayer({
+      ...arrow,
+      id: 'directions',
+      minzoom: 15,
+      filter: ['all', ['get', 'hasHeading'], ['==', ['get', 'directed'], 0]],
+      layout: { ...arrow.layout, 'icon-size': 0.75 },
+    });
+  }
+  // The plain background has no lettering to draw names with.
+  if (map.getStyle().glyphs) {
+    map.addLayer({
+      id: 'stop-names',
+      type: 'symbol',
+      source: 'stops',
+      minzoom: 15.5,
+      layout: {
+        'text-field': ['get', 'name'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 12,
+        'text-anchor': 'left',
+        'text-offset': [1.1, 0],
+        'text-max-width': 9,
+      },
+      paint: {
+        'text-color': isDark ? '#e8eef4' : '#102a43',
+        'text-halo-color': isDark ? '#18222d' : '#ffffff',
+        'text-halo-width': 1.5,
+      },
+    });
+  }
 }

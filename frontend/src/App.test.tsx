@@ -2,26 +2,29 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { App } from './App';
-import { NOON, departures, journeys, route, vehicle, vehicles } from './test/fixtures';
+import { NOON, departures, journeys, route, trip, vehicle, vehicles } from './test/fixtures';
 
-// Leaflet needs a real browser to draw. The map is checked by eye instead.
+// The map needs a real browser to draw. The map is checked by eye instead.
 vi.mock('./map/RouteMap', () => ({ RouteMap: () => null }));
 
 let online: boolean;
 let requests: string[];
 let buses = [vehicle()];
-const nextTrip = {
-  headsign: '90 W Terragar To Meadowvale',
-  branch: 'terragar',
-  scheduledDeparture: '2026-12-24T12:35:00-05:00',
-  stayOnboard: true,
-};
+let passed: number;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOON });
   localStorage.clear();
   online = true;
   requests = [];
+  passed = 1;
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  // jsdom has no scrolling.
+  Element.prototype.scrollTo = () => undefined;
   buses = [vehicle(), vehicle({ id: '9', label: '2009', branch: 'terragar' })];
   vi.stubGlobal('fetch', (url: string) => {
     requests.push(url);
@@ -34,7 +37,9 @@ beforeEach(() => {
           ? departures()
           : url.includes('/journeys')
             ? journeys()
-            : { id: 't1', shapeId: 's1', nextTrip };
+            : url.endsWith('/t1')
+              ? trip('t1', passed)
+              : trip('t2', null);
     return Promise.resolve(Response.json(body));
   });
 });
@@ -69,19 +74,98 @@ it('filters buses by branch', async () => {
   expect(page()).not.toContain('2458');
 });
 
-it('opens a bus, then a stop', async () => {
-  await open();
-  fireEvent.click(screen.getByRole('button', { name: /2458/ }));
-  expect(screen.getByRole('heading', { name: 'Bus 2458' })).toBe(document.activeElement);
-  expect(page()).toContain('1.2 km in a straight line');
-  await pass(0);
-  expect(page()).toContain('Stay onboard for 90W Terragar');
+const press = (name: string | RegExp) => {
+  fireEvent.click(screen.getByRole('button', { name }));
+};
+const type = (label: string, value: string) => {
+  const input = screen.getByRole('textbox', { name: label });
+  fireEvent.change(input, { target: { value } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+};
 
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '2274' } });
+it('says at which of two facing stops a bus arrives', async () => {
+  await open();
+  press(/2458/);
+  expect(screen.getByRole('heading', { name: 'Bus 2458' })).toBe(document.activeElement);
   await pass(0);
-  expect(screen.getByRole('heading', { name: 'Copenhagen Rd' })).toBeDefined();
-  expect(requests.at(-1)).toContain('/stops/2274/departures');
+  expect(page()).toContain('Next stopRosehurst DrStop 4531, south-bound side');
+  expect(page()).toContain('In 18 min, estimated 12:18 p.m.');
+  expect(page()).toContain('Stay onboard for 90E Copenhagen');
+});
+
+it('finds a trip between two searched stops, then follows the ride', async () => {
+  await open();
+  press('Where to?');
+  type('To', 'canberra');
+  type('From', 'rosehurst');
+  await pass(0);
+  expect(screen.getByRole('heading', { name: 'Rosehurst Dr to Canberra Rd' })).toBeDefined();
+  expect(requests).toContain('/api/v1/journeys?from=4531&to=2208,2281');
+
+  press('Start this trip');
+  await pass(0);
+  expect(page()).toContain('Bus in 18 min');
+  expect(page()).toContain('Your stop is its next one');
+
+  passed = 2;
+  await pass(15);
+  expect(page()).toContain('The bus has left your stop');
+  press("Yes, I'm on it");
+  expect(page()).toContain('4 stops left');
+  expect(page()).toContain('Next stopWaterfall Cres');
+
+  // A phone may close the app during the ride.
+  cleanup();
+  await open();
+  expect(page()).toContain('4 stops left');
+  press('End trip');
+  expect(page()).not.toContain('stops left');
+});
+
+it('counts stops for someone who is already on a bus', async () => {
+  await open();
+  press(/2458/);
+  await pass(0);
+  press("I'm on this bus");
+  press('Get off at Drop Off, stop 6002');
+  await pass(0);
+  expect(page()).toContain('3 stops left');
+});
+
+it('never sends the location anywhere', async () => {
+  const watchPosition = vi.fn((onFix: (fix: unknown) => void) => {
+    onFix({
+      coords: { latitude: 43.5702, longitude: -79.7612, accuracy: 5 },
+      timestamp: Date.now(),
+    });
+    return 1;
+  });
+  vi.stubGlobal(
+    'navigator',
+    Object.assign(Object.create(navigator), {
+      geolocation: { watchPosition, clearWatch: () => undefined },
+    }),
+  );
+  await open();
+  expect(watchPosition).not.toHaveBeenCalled();
+  press('Show my location');
+  press('Where to?');
+  type('To', 'canberra');
+  await pass(0);
+  expect(screen.getByRole('heading', { name: 'Your location to Canberra Rd' })).toBeDefined();
+  expect(requests).toContain('/api/v1/journeys?from=4531&to=2208,2281');
+  expect(requests.join()).not.toMatch(/43\.57|79\.76/);
+});
+
+it('keeps the chosen colours', async () => {
+  await open();
+  expect(document.documentElement.dataset.theme).toBe('light');
+  press('Settings');
+  press('Dark');
+  expect(document.documentElement.dataset.theme).toBe('dark');
+  cleanup();
+  await open();
+  expect(document.documentElement.dataset.theme).toBe('dark');
 });
 
 it('says so when a selected bus stops reporting', async () => {
@@ -134,7 +218,7 @@ const choose = (label: string, value: string) =>
 
 it('sets up both trips on first launch, and keeps them on this device', async () => {
   await open();
-  fireEvent.click(screen.getByRole('button', { name: 'Choose stops' }));
+  press('Choose stops');
   choose('Home stop', '4531');
   fireEvent.click(screen.getByRole('button', { name: 'Save stops' }));
   expect(screen.getByRole('alert').textContent).toBe('Choose a stop for both places.');
@@ -146,7 +230,6 @@ it('sets up both trips on first launch, and keeps them on this device', async ()
   await pass(0);
 
   expect(screen.getByRole('button', { name: /Home to Gym/ }).textContent).toContain('18 min');
-  expect(page()).toContain('Stay onboard at Meadowvale');
   const asked = requests.filter((url) => url.includes('/journeys'));
   expect(asked).toEqual([
     '/api/v1/journeys?from=4531&to=2208,2281',
@@ -157,12 +240,15 @@ it('sets up both trips on first launch, and keeps them on this device', async ()
 
   cleanup();
   await open();
-  expect(screen.getByRole('button', { name: /Gym to Home/ })).toBeDefined();
+  press(/Gym to Home/);
+  await pass(0);
+  expect(page()).toContain('Stay onboard at Meadowvale');
 });
 
 it('adds and removes a favourite stop', async () => {
   await open();
-  choose('Find a stop', '2274');
+  press('Where to?');
+  press('Departures from Copenhagen Rd');
   fireEvent.click(screen.getByRole('button', { name: 'Add to favourites' }));
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(page()).toContain('Favourite stops');

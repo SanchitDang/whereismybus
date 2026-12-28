@@ -1,0 +1,129 @@
+import { useMemo } from 'react';
+
+import type { Journey, RouteResponse, TripResponse, Vehicle } from '../types/api';
+import type { Fix, Position, View } from '../types/ui';
+import { type RideState, isLeft, nextStop } from '../utils/ride';
+import type { Camera } from './RouteMap';
+
+interface Input {
+  view: View;
+  route: RouteResponse | null;
+  savedStops: ReadonlyMap<string, string | null>;
+  bus: Vehicle | undefined;
+  busTrip: TripResponse | null;
+  /** The journey being planned or ridden, with the trip of each ride. */
+  journey: Journey | null;
+  first: TripResponse | null;
+  second: TripResponse | null;
+  /** Set only for a journey under way. */
+  ride: RideState | null;
+  phone: Fix | null;
+  /** How often the location button was pressed since the view opened. */
+  located: number;
+}
+
+export interface MapFocus {
+  shapeIds: string[];
+  marked: ReadonlyMap<string, string | null>;
+  ahead: ReadonlySet<string> | null;
+  camera: Camera | null;
+}
+
+/** Decides what the map stresses and where it looks, for what is open now. */
+export function useMapFocus(input: Input): MapFocus {
+  const { view, route, savedStops, bus, busTrip, journey, first, second, ride, phone, located } =
+    input;
+  const leg = ride?.leg ?? 0;
+  const phase = ride?.phase.kind ?? null;
+  // The bus moves often, but only its trip matters to the drawing.
+  const hasBus = bus !== undefined;
+
+  const drawing = useMemo(() => {
+    const marked = new Map<string, string | null>();
+    // Two facing stops can belong to one place. One label is enough.
+    const used = new Set<string>();
+    for (const [id, label] of savedStops) {
+      marked.set(id, label !== null && used.has(label) ? null : label);
+      if (label !== null) used.add(label);
+    }
+    const shapes = (...trips: (TripResponse | null)[]) =>
+      trips.flatMap((trip) => (trip?.shapeId ? [trip.shapeId] : []));
+
+    if (journey) {
+      const [ride1, ride2] = journey.rides;
+      const ahead = new Set<string>();
+      const add = (trip: TripResponse | null, from: string, to: string) => {
+        if (!trip) return;
+        const index = (id: string) => trip.stops.findIndex((stop) => stop.id === id);
+        for (const stop of trip.stops.slice(index(from), index(to) + 1)) {
+          if (isLeft(stop)) ahead.add(stop.id);
+        }
+      };
+      if (leg === 0) add(first, ride1.board.stop.id, ride1.alight.stop.id);
+      if (ride2) add(second, ride2.board.stop.id, ride2.alight.stop.id);
+      if (phase !== 'riding' && phase !== 'arrived') {
+        marked.set((journey.rides[leg] ?? ride1).board.stop.id, 'Get on');
+      }
+      marked.set((ride2 ?? ride1).alight.stop.id, 'Get off');
+      if (ride2 && leg === 0 && journey.transfer === 'change_buses') {
+        marked.set(ride2.board.stop.id, 'Change buses');
+      }
+      return {
+        shapeIds: leg === 0 ? shapes(first, second) : shapes(second),
+        marked,
+        ahead: first ? ahead : null,
+      };
+    }
+    if (hasBus && busTrip) {
+      const next = nextStop(busTrip);
+      if (next) marked.set(next.id, 'Next stop');
+      return {
+        shapeIds: shapes(busTrip),
+        marked,
+        ahead: new Set(busTrip.stops.filter(isLeft).map((stop) => stop.id)),
+      };
+    }
+    return { shapeIds: [], marked, ahead: null };
+  }, [savedStops, journey, first, second, leg, phase, hasBus, busTrip]);
+
+  return { ...drawing, camera: look() };
+
+  function look(): Camera | null {
+    if (located > 0 && phone) return { key: `phone ${located}`, points: [phone] };
+    if (view.kind === 'bus') {
+      if (!bus) return null;
+      const next = busTrip && nextStop(busTrip);
+      return { key: `bus ${bus.id} ${next !== null}`, points: next ? [bus, next] : [bus] };
+    }
+    if (view.kind === 'stop') {
+      const stop = route?.stops.find((item) => item.id === view.id);
+      return stop ? { key: `stop ${stop.id}`, points: [stop] } : null;
+    }
+    if (journey) {
+      const ends = journey.rides.flatMap((item) => [item.board.stop, item.alight.stop]);
+      const between: Position[] = [first, second]
+        .flatMap((trip) => trip?.stops ?? [])
+        .filter((stop) => drawing.ahead?.has(stop.id));
+      // Following takes over once they are on the bus.
+      if (phase === 'riding') return null;
+      const [board] = ends;
+      if (phase === 'waiting' && board) {
+        return {
+          key: `wait ${board.id} ${phone !== null}`,
+          points: phone ? [board, phone] : [board],
+        };
+      }
+      return {
+        key: `trip ${journey.rides.map((item) => item.tripId).join()} ${between.length > 0}`,
+        points: [...ends, ...between],
+      };
+    }
+    if (!route) return null;
+    return {
+      key: 'route',
+      points: route.shapes.flatMap((shape) =>
+        shape.points.map(([latitude, longitude]) => ({ latitude, longitude })),
+      ),
+    };
+  }
+}
