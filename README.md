@@ -8,12 +8,16 @@ A mobile-first live bus tracker, starting with MiWay Route 90 (Terragar-Copenhag
 
 ## Features
 
-- Live map of Route 90 buses, with stale positions clearly marked
+- Full-screen live map, with stale positions clearly marked, under a panel that swipes up and down
+- Search for a trip by its pick-up and drop-off stops, or from where you are
+- Follow a trip: stops left, the next stop and arrival times, noticing by itself when you are on the bus
+- Which side of the street each bus stops at
+- Light and dark colours
 - Route lines and stops for both branches
 - Upcoming departures based on the actual service calendar
 - Journeys across Meadowvale Town Centre that show when you can stay on the same bus
 - Arrival estimates, always shown beside the scheduled time
-- Saved places, kept only on the device
+- Saved places and your location, which never leave the device
 - Can be added to a phone's Home Screen, where it opens without a connection
 
 ## Stack
@@ -21,7 +25,7 @@ A mobile-first live bus tracker, starting with MiWay Route 90 (Terragar-Copenhag
 | Part | Technology | Host |
 |---|---|---|
 | Backend | Rust, Axum, Tokio, Reqwest, Prost | Render |
-| Frontend | React, TypeScript, Vite, Leaflet, OpenStreetMap | Vercel |
+| Frontend | React, TypeScript, Vite, MapLibre, OpenFreeMap | Vercel |
 | Data | MiWay static GTFS and GTFS-Realtime | None |
 
 There is no database.
