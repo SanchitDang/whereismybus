@@ -129,7 +129,12 @@ impl<'a> Estimator<'a> {
         let predicted = match prediction {
             Some(prediction) if prediction.canceled => Outlook::Canceled,
             Some(prediction) if self.is_live(prediction.updated_at) => {
-                read_prediction(prediction, visit, moment, place)
+                match read_prediction(prediction, visit, moment, place) {
+                    Outlook::Estimated(_) if jumps_ahead(prediction, visit) => {
+                        Outlook::ScheduleOnly
+                    }
+                    outlook => outlook,
+                }
             }
             _ => Outlook::ScheduleOnly,
         };
@@ -306,6 +311,49 @@ fn read_prediction(
     }
 }
 
+/// Whether the predictions leap ahead of the schedule on the way to this stop.
+///
+/// MiWay sometimes adds half an hour between two stops that are a minute apart,
+/// and to every stop after them. A recorded Route 90 bus then came 26 to 29
+/// minutes before those times. Believing a false leap makes people miss the bus,
+/// while doubting a true one only makes them wait.
+fn jumps_ahead(prediction: &TripPrediction, visit: &Visit<'_>) -> bool {
+    const LEAP: Duration = Duration::minutes(10);
+    let Some(updated_at) = prediction.updated_at else {
+        return false;
+    };
+    let calls = &visit.trip.stop_times;
+    // The stop before in the list, with the time its bus was to leave it.
+    let mut before: Option<(usize, DateTime<Utc>)> = None;
+    for stop in &prediction.stops {
+        let first = before.map_or(0, |(index, _)| index);
+        let index = calls
+            .iter()
+            .skip(first)
+            .position(|call| Some(&call.stop_id) == stop.stop_id.as_ref())
+            .map(|offset| first + offset);
+        let (Some(index), Some(arrives)) = (index, stop.arrival.or(stop.departure)) else {
+            continue;
+        };
+        if index > visit.index {
+            break;
+        }
+        if let Some((from, leaves)) = before.filter(|&(from, _)| from < index) {
+            let scheduled_at = |index| Visit::new(visit.trip, visit.service_date, index);
+            let scheduled = scheduled_at(index)
+                .zip(scheduled_at(from))
+                .map(|(to, from)| to.arrival() - from.departure());
+            // A bus held up since its last stop is late, and that is no leap.
+            let predicted = arrives - leaves.max(updated_at);
+            if scheduled.is_some_and(|scheduled| predicted - scheduled >= LEAP) {
+                return true;
+            }
+        }
+        before = Some((index, stop.departure.unwrap_or(arrives)));
+    }
+    false
+}
+
 /// Decides whether a bus has left, from how far its prediction lies before its
 /// own latest report.
 ///
@@ -442,6 +490,45 @@ mod tests {
         };
         assert_eq!(twice(1), estimated("12:17:00", Source::Miway));
         assert_eq!(twice(2), estimated("12:23:00", Source::Miway));
+    }
+
+    /// Seen on bus 1310: one minute apart, but predicted 31 minutes apart.
+    #[test]
+    fn ignores_predictions_after_a_leap() {
+        let leap = || {
+            Scene::new().bus_at(Some(600.0)).predict(|p| {
+                for stop in &mut p.stops[2..] {
+                    stop.arrival = stop.arrival.map(|time| time + Duration::minutes(29));
+                    stop.departure = stop.arrival;
+                }
+            })
+        };
+        assert_eq!(
+            leap().outlook("t1", 1),
+            estimated("12:13:00", Source::Miway)
+        );
+        let Outlook::Estimated(after) = leap().outlook("t1", 2) else {
+            panic!("expected an estimate");
+        };
+        assert_eq!(after.source, Source::Position);
+        assert!(after.time < at("12:25:00"));
+    }
+
+    #[test]
+    fn believes_a_bus_that_is_held_up() {
+        // Every stop still to come is late by the same half hour.
+        let late = Scene::new().predict(|p| {
+            for stop in &mut p.stops[1..] {
+                stop.arrival = stop.arrival.map(|time| time + Duration::minutes(30));
+                stop.departure = stop.arrival;
+            }
+            p.updated_at = Some(at("12:33:00"));
+        });
+        let prediction = &late.predictions[0];
+        let schedule = Schedule::new(data()).unwrap();
+        let trip = schedule.trip(&"t1".into()).unwrap();
+        let visit = Visit::new(trip, "2026-12-24".parse().unwrap(), 2).unwrap();
+        assert!(!jumps_ahead(prediction, &visit));
     }
 
     #[test]

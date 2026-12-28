@@ -120,5 +120,6 @@ This is the project's record of what is decided, done and next. Tick an item onl
 - [x] Confirm the uptime monitor's free limits. UptimeRobot checks every 5 minutes at most, with 50 monitors
 - [ ] Repeat the ETA comparison on a normal weekday. The recording was from a quiet evening
 - [ ] Confirm TripUpdates accuracy, and check the "has the bus left?" rule with several Route 90 buses on a normal weekday
+- [ ] Check across the fleet how often a leap of 10 minutes or more in MiWay's predictions comes true
 - [ ] Confirm that MiWay's feeds keep updating overnight, now that health checks ignore them outside service hours
 - [ ] Choose a licence for this repository

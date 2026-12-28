@@ -87,7 +87,7 @@ Starting freshness limits, set by `LIVE_MAX_AGE_SECONDS` and `STALE_MAX_AGE_SECO
 
 Use the first source that can be trusted:
 
-1. A fresh TripUpdates prediction.
+1. A fresh TripUpdates prediction, unless it [leaps ahead](DOMAIN.md#live-feeds) on the way to the stop.
 2. The bus's place along the trip's own shape, assuming that the rest of the way takes as long as scheduled.
 3. If the bus is still on its previous trip, its estimated arrival at Meadowvale. It leaves on time if it can, and otherwise runs late by the difference.
 4. The scheduled time, with no estimate.
