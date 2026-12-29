@@ -23,6 +23,10 @@ pub enum ApiError {
     InvalidDeparturesQuery,
     #[error("Give `from` and `to` as up to 6 different stop IDs each, and a limit from 1 to 20.")]
     InvalidJourneysQuery,
+    #[error("These alerts can't be set. Update the app and try again.")]
+    InvalidAlerts,
+    #[error("Too many alerts are set. Cancel one, or try again later.")]
+    TooManyAlerts,
     #[error("Live bus data is not available right now.")]
     LiveUnavailable,
 }
@@ -34,7 +38,10 @@ impl ApiError {
         match self {
             Self::NotFound | Self::StopNotFound | Self::TripNotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
-            Self::InvalidDeparturesQuery | Self::InvalidJourneysQuery => StatusCode::BAD_REQUEST,
+            Self::InvalidDeparturesQuery | Self::InvalidJourneysQuery | Self::InvalidAlerts => {
+                StatusCode::BAD_REQUEST
+            }
+            Self::TooManyAlerts => StatusCode::TOO_MANY_REQUESTS,
             Self::LiveUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
@@ -46,6 +53,8 @@ impl ApiError {
             Self::StopNotFound => "STOP_NOT_FOUND",
             Self::TripNotFound => "TRIP_NOT_FOUND",
             Self::InvalidDeparturesQuery | Self::InvalidJourneysQuery => "INVALID_QUERY",
+            Self::InvalidAlerts => "INVALID_ALERTS",
+            Self::TooManyAlerts => "TOO_MANY_ALERTS",
             Self::LiveUnavailable => "LIVE_UNAVAILABLE",
         }
     }
@@ -57,7 +66,9 @@ impl ApiError {
             | Self::StopNotFound
             | Self::TripNotFound
             | Self::InvalidDeparturesQuery
-            | Self::InvalidJourneysQuery => false,
+            | Self::InvalidJourneysQuery
+            | Self::InvalidAlerts
+            | Self::TooManyAlerts => false,
             Self::LiveUnavailable => true,
         }
     }

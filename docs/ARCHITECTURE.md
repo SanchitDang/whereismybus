@@ -23,9 +23,9 @@ backend/
 │   ├── config.rs    environment variables
 │   ├── error.rs     application errors
 │   ├── api/         routes, handlers, response types
-│   ├── domain/      calendar, blocks, geometry, progress, ETA, journeys
+│   ├── domain/      calendar, blocks, geometry, progress, ETA, journeys, alerts
 │   ├── gtfs/        static parsing, realtime decoding
-│   └── services/    MiWay client, static store, live cache
+│   └── services/    MiWay client, static store, live cache, alerts, push
 └── tests/fixtures/
 ```
 
@@ -37,8 +37,8 @@ backend/
 frontend/src/
 ├── App.tsx       page layout, and which view is open
 ├── components/   shared pieces, such as the search bar and the swiping panel
-├── features/     buses, stops, journeys, search, the ride under way and settings
-├── hooks/        polling, the clock, location, theme and saved places
+├── features/     buses, stops, journeys, search, the ride under way, alerts and settings
+├── hooks/        polling, the clock, location, theme and saved places, alerts
 ├── map/          MapLibre map, markers and what the map looks at
 ├── services/     API calls, and storage of saved places
 ├── types/        API response types
@@ -48,7 +48,7 @@ frontend/src/
 - Data refreshes 15 seconds after each answer, pauses in the background and catches up on return.
 - The app ages positions itself, using the limits sent by the API. A phone that loses its connection therefore marks buses stale and then removes them.
 - Every stop can also be reached through a list, so the map is never the only way.
-- A small service worker, `public/sw.js`, lets the installed app open without a connection. It keeps only the app's own files, never bus data or map tiles.
+- A small service worker, `public/sw.js`, lets the installed app open without a connection and shows alerts. It keeps only the app's own files, never bus data or map tiles.
 - During development, Vite forwards `/api` to the backend. In production, `VITE_API_URL` holds the backend's address.
 
 ### Map
@@ -57,11 +57,32 @@ MapLibre draws free OpenFreeMap tiles, which need no key and have a light and a 
 
 ### Location and rides
 
-- The phone's location is asked for only after a tap. It is used on the device and never sent: a trip "from here" sends only the IDs of nearby stops.
+- The phone's location is asked for only after a tap. It is used on the device and never sent: a trip "from here" sends only the IDs of nearby stops, and alerts send only the minutes to walk.
 - **Being onboard** is judged from both paths. A bus report is often half a minute old, so it is compared with where the phone was at that same moment. The phone is on the bus if at least two reports in a row match within 50 m plus the reading's accuracy, over 200 m or more. Standing beside a bus is not enough. It takes about a minute, and there is always a button for it.
 - `rideState` in `utils/ride.ts` turns the live trip into one phase: waiting, missed, riding or arrived. Stops left are counted only from live data. When the bus leaves the stop and the phone can't tell, the app asks.
 - `Itinerary` draws a journey both before and during the ride. Under way it takes its times from the live trips and marks where the traveller is.
 - The ride is kept in `localStorage` for up to three hours, because phones close apps in the background.
+
+### Alerts
+
+A phone stops an app soon after it is locked, so the server follows the bus and sends notifications through the browser's push service (Web Push).
+
+| Alert | When |
+|---|---|
+| Leave now | Two minutes before the walk has to start, by the live time |
+| Early, late or back on time | The lateness changed by two minutes or more since they last heard, in the 45 minutes before the bus |
+| Cancelled | Once |
+| 3 stops left | On a started trip |
+| Get off, or change buses, at the next stop | One stop before. Two, if the bus is under a minute away, because reports can be older than the gap between stops |
+| Your stop may be close | Two minutes before the expected arrival, when there is no live position |
+
+- `domain/alerts.rs` decides what to say, and remembers what it has said. `services/alerts.rs` asks it every 15 seconds. `services/push.rs` encrypts and sends.
+- The list is only in memory. Before a normal stop, the server tells everyone that their alerts have ended. The app sends its list again every minute while it is open, which restores them.
+- The signing key is made at start-up, so there is no secret to keep. A subscription belongs to one key, so the app subscribes again when the key changes.
+- The server sends only to the push services of Apple, Google, Mozilla and Microsoft. Otherwise anyone could make it call any address.
+- An alert that can't be delivered within three minutes is dropped, because old news about a bus misleads.
+- A reminder becomes a trip when it is started, under the same ID. Tapping an alert does that too.
+- iPhones allow this only in the app installed on the Home Screen.
 
 ## Static data
 
@@ -73,7 +94,7 @@ MapLibre draws free OpenFreeMap tiles, which need no key and have a light and a 
 ## Live data
 
 - MiWay publishes about every 15 seconds. Responses are cached for about 10 seconds, and simultaneous requests share one download.
-- Data is fetched on demand, with no permanent polling loop.
+- Data is fetched on demand. The server asks by itself only while someone has [alerts](#alerts) set for a bus within the next 75 minutes.
 - Recent positions are kept in memory to detect movement. Losing them on a restart is acceptable.
 
 Starting freshness limits, set by `LIVE_MAX_AGE_SECONDS` and `STALE_MAX_AGE_SECONDS`:
@@ -108,6 +129,9 @@ Recent speed is not used. In a recording of 223 trips across the fleet, for stop
 | `GET /api/v1/stops/{id}/departures?date=&limit=` | Departures for the rest of today, or the whole of `date`, with predictions and the matching bus |
 | `GET /api/v1/journeys?from=4531&to=2208,2281` | Journeys between sets of stops |
 | `GET /api/v1/trips/{id}` | Stop times for today or the next date it runs, with estimates, each stop's `status` and the bus now running it, and the same bus's trips before and after |
+| `GET /api/v1/alerts/key` | The key that a browser needs to subscribe |
+| `PUT /api/v1/alerts/{id}` | Sets or updates the alerts of one trip. The app makes up the ID |
+| `DELETE /api/v1/alerts/{id}` | Ends them |
 
 - Health is split so that a MiWay outage raises an alert without Render restarting a working server. Having no buses in service is not a fault.
 - Times are ISO 8601 with a UTC offset.
@@ -165,6 +189,7 @@ The [deployment guide](DEPLOYMENT.md) has the steps. [PHASES.md](PHASES.md) show
 ## Privacy and security
 
 - Saved places live only in the browser. The API receives stop IDs, never labels such as "Home", and query strings are not logged.
+- While alerts are on, the server holds the trip's stops and times, the minutes to walk and the browser's push address. They stay in memory, are never logged, and are dropped when the trip ends.
 - No secrets are needed today. Any future secret belongs in the host's environment settings.
 - The app talks to the backend directly, not through Vercel, so one host fewer sees the stop IDs.
 - `frontend/vercel.json` sets a content security policy: scripts only from the app itself, and connections only to Render and the map.

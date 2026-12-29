@@ -1,6 +1,7 @@
 //! Route 90 rules in plain Rust. Nothing here knows about HTTP or reads the
 //! system clock: the current time is always passed in.
 
+pub mod alerts;
 pub mod calendar;
 pub mod eta;
 pub mod geometry;

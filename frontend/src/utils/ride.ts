@@ -64,7 +64,7 @@ export interface RideState {
 
 /** `trips` holds the live trip of each ride, or `null` until it loads. */
 export function rideState(
-  { journey, boarded }: ActiveRide,
+  { journey, boarded }: Pick<ActiveRide, 'journey' | 'boarded'>,
   trips: (TripResponse | null)[],
 ): RideState {
   const [first, second] = trips;

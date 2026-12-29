@@ -7,7 +7,7 @@ import type { Call, Journey, Ride, RouteStop, TripResponse } from '../../types/a
 import type { Position } from '../../types/ui';
 import { walkingUrl } from '../../utils/googleMaps';
 import { formatDistance, shortHeadsign } from '../../utils/live';
-import { metersBetween, walkMinutes } from '../../utils/places';
+import { metersBetween, walkTo } from '../../utils/places';
 import { arrivalCallAt, callAt, expectedAt } from '../../utils/ride';
 import { formatTime, lateness, minutesLate, minutesUntil } from '../../utils/time';
 
@@ -39,9 +39,6 @@ interface Props {
   onPick: (journey: Journey) => void;
   onSelectStop: (id: string) => void;
 }
-
-/** Beyond this, someone is surely not walking to the stop. */
-const LONGEST_WALK_METERS = 2500;
 
 /** A journey from top to bottom, along a line in each bus's colour. */
 export function Itinerary(props: Props) {
@@ -169,8 +166,9 @@ const StopButton = ({ name, id, onSelect }: StopButtonProps) => (
 
 function Walk({ here, board, now }: { here: Position; board: Call; now: number }) {
   const meters = metersBetween(here, board.stop);
-  if (meters > LONGEST_WALK_METERS || meters < 40) return null;
-  const minutes = walkMinutes(meters);
+  const minutes = walkTo(here, board.stop);
+  if (minutes === null) return null;
+  const leaveAt = Date.parse(expected(board)) - minutes * 60_000;
   const spare = minutesUntil(expected(board), now) - minutes;
   return (
     <li className="walk">
@@ -182,7 +180,9 @@ function Walk({ here, board, now }: { here: Position; board: Call; now: number }
         {spare < 0 ? (
           <span className="late">You may not make this bus</span>
         ) : (
-          <span className="live">{spare === 0 ? 'Leave now' : `Leave within ${spare} min`}</span>
+          <span className="live">
+            {spare === 0 ? 'Leave now' : `Leave within ${spare} min (about ${formatTime(leaveAt)})`}
+          </span>
         )}
       </span>
       <a

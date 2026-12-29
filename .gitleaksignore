@@ -1,2 +1,4 @@
 # Not a secret: the name under which the app stores saved stops in the browser.
 82a1394516906abdc3cff9de727b4bc06d9ace5e:frontend/src/services/savedPlaces.ts:generic-api-key:15
+# Not a secret: the example published in RFC 8291, section 5, used to test encryption.
+30238de4088651d0d056d7da7babdf8c4c1e8fca:backend/tests/alerts.rs:generic-api-key:119
