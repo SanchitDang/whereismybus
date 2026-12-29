@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::{
     geometry::straight_line_meters,
-    live::{Bus, Freshness, FreshnessLimits, TripPrediction},
+    live::{Bus, Freshness, FreshnessLimits, StopPrediction, TripPrediction},
     schedule::{Schedule, Trip, Visit},
 };
 
@@ -138,15 +138,78 @@ impl<'a> Estimator<'a> {
             }
             _ => Outlook::ScheduleOnly,
         };
-        match (predicted, place) {
+        let outlook = match (predicted, place) {
             (Outlook::Canceled, _) => Outlook::Canceled,
             // Where the bus is beats what was predicted.
             (_, Place::Past) => Outlook::Passed,
             (Outlook::Passed | Outlook::ScheduleOnly, Place::Before) => bus
                 .and_then(|bus| self.estimate_from_position(bus, visit, moment))
                 .map_or(Outlook::ScheduleOnly, Outlook::Estimated),
+            // It stands at a stop where it has to wait.
+            (Outlook::Passed, Place::Here)
+                if moment == Moment::Departure
+                    && waits_at(visit)
+                    && self.now < visit.departure() =>
+            {
+                return Outlook::Estimated(Estimate {
+                    time: visit.departure().to_utc(),
+                    source: Source::Position,
+                });
+            }
             (predicted, _) => predicted,
+        };
+        match outlook {
+            Outlook::Estimated(estimate) => Outlook::Estimated(Estimate {
+                time: estimate.time + self.hold(estimate, bus, prediction, visit, moment),
+                ..estimate
+            }),
+            known => known,
         }
+    }
+
+    /// The time an estimate leaves out by letting the bus go early from a stop
+    /// where it is scheduled to wait.
+    ///
+    /// MiWay predicts that a bus leaves Meadowvale GO a few minutes after it
+    /// gets there. On the three trips recorded, each of them left within about
+    /// two minutes of the schedule instead, 11 to 15 minutes after that.
+    fn hold(
+        &self,
+        estimate: Estimate,
+        bus: Option<&Bus<'_>>,
+        prediction: Option<&TripPrediction>,
+        visit: &Visit<'_>,
+        moment: Moment,
+    ) -> Duration {
+        let last = match moment {
+            Moment::Arrival => visit.index,
+            Moment::Departure => visit.index + 1,
+        };
+        (1..last)
+            .filter_map(|index| Visit::new(visit.trip, visit.service_date, index))
+            .filter(waits_at)
+            .filter_map(|wait| {
+                let place = bus.map_or(Place::Unknown, |bus| self.place(bus, &wait));
+                let leaves = match estimate.source {
+                    Source::Miway => {
+                        let prediction = prediction?;
+                        let leaves = predicted_time(prediction, &wait, Moment::Departure)?;
+                        let gone = prediction
+                            .updated_at
+                            .is_some_and(|updated_at| has_left(updated_at - leaves, place));
+                        (!gone || place == Place::Here).then_some(leaves)?
+                    }
+                    Source::Position => {
+                        self.estimate_from_position(bus?, &wait, Moment::Departure)?
+                            .time
+                    }
+                    Source::PreviousTrip => return None,
+                };
+                (place != Place::Past)
+                    .then(|| (wait.departure().to_utc() - leaves).max(Duration::zero()))
+            })
+            .max()
+            .unwrap_or_default()
     }
 
     fn is_live(&self, reported_at: Option<DateTime<Utc>>) -> bool {
@@ -249,12 +312,17 @@ impl<'a> Estimator<'a> {
     }
 }
 
-fn read_prediction(
-    prediction: &TripPrediction,
+/// Whether the bus is scheduled to stand here for a while.
+fn waits_at(visit: &Visit<'_>) -> bool {
+    visit.stop_time.departure > visit.stop_time.arrival
+}
+
+/// What MiWay predicts for one call of a trip.
+fn predicted_stop<'p>(
+    prediction: &'p TripPrediction,
     visit: &Visit<'_>,
     moment: Moment,
-    place: Place,
-) -> Outlook {
+) -> Option<&'p StopPrediction> {
     // Match by stop, not by number: MiWay's feed lists a long wait as two calls,
     // so its numbers run ahead of the schedule's after it. Only a trip that
     // calls twice at one stop needs the numbers.
@@ -273,35 +341,54 @@ fn read_prediction(
                     .is_none_or(|sequence| sequence == here.sequence))
     });
     // Of two calls, the first is the arrival and the last is the departure.
-    let at_stop = match moment {
+    match moment {
         Moment::Arrival => matching.next(),
         Moment::Departure => matching.next_back(),
-    };
-    match at_stop {
+    }
+}
+
+fn time_of(stop: &StopPrediction, moment: Moment) -> Option<DateTime<Utc>> {
+    match moment {
+        Moment::Arrival => stop.arrival.or(stop.departure),
+        Moment::Departure => stop.departure.or(stop.arrival),
+    }
+}
+
+fn predicted_time(
+    prediction: &TripPrediction,
+    visit: &Visit<'_>,
+    moment: Moment,
+) -> Option<DateTime<Utc>> {
+    predicted_stop(prediction, visit, moment).and_then(|stop| time_of(stop, moment))
+}
+
+fn read_prediction(
+    prediction: &TripPrediction,
+    visit: &Visit<'_>,
+    moment: Moment,
+    place: Place,
+) -> Outlook {
+    match predicted_stop(prediction, visit, moment) {
         Some(stop) if stop.skipped => Outlook::Canceled,
-        Some(stop) => {
-            let time = match moment {
-                Moment::Arrival => stop.arrival.or(stop.departure),
-                Moment::Departure => stop.departure.or(stop.arrival),
-            };
-            match (time, prediction.updated_at) {
-                (Some(time), Some(updated_at)) if has_left(updated_at - time, place) => {
-                    Outlook::Passed
-                }
-                (Some(time), _) => Outlook::Estimated(Estimate {
-                    time,
-                    source: Source::Miway,
-                }),
-                (None, _) => Outlook::ScheduleOnly,
-            }
-        }
+        Some(stop) => match (time_of(stop, moment), prediction.updated_at) {
+            (Some(time), Some(updated_at)) if has_left(updated_at - time, place) => Outlook::Passed,
+            (Some(time), _) => Outlook::Estimated(Estimate {
+                time,
+                source: Source::Miway,
+            }),
+            (None, _) => Outlook::ScheduleOnly,
+        },
         // The list starts later on, so this stop is done.
         None if prediction
             .stops
             .iter()
             .find_map(|stop| {
                 let id = stop.stop_id.as_ref()?;
-                calls.iter().position(|call| call.stop_id == *id)
+                visit
+                    .trip
+                    .stop_times
+                    .iter()
+                    .position(|call| call.stop_id == *id)
             })
             .is_some_and(|next| next > visit.index) =>
         {
@@ -379,7 +466,7 @@ fn has_left(behind: Duration, place: Place) -> bool {
 mod tests {
     use super::*;
     use crate::domain::{
-        live::{Motion, StopPrediction, TripRef, VehicleReport},
+        live::{Motion, TripRef, VehicleReport},
         schedule::ScheduleData,
         test_route::{LIMITS, at, data, report},
     };
@@ -512,6 +599,48 @@ mod tests {
         };
         assert_eq!(after.source, Source::Position);
         assert!(after.time < at("12:25:00"));
+    }
+
+    /// Trip t1 with a wait at B, from 12:10 until 12:18.
+    fn with_wait() -> Scene {
+        let mut scene = Scene::new();
+        let mut trip = serde_json::to_value(&scene.data.trips[0]).unwrap();
+        trip["stop_times"][1]["departure"] = (43_200 + 18 * 60).into();
+        scene.data.trips[0] = serde_json::from_value(trip).unwrap();
+        scene
+    }
+
+    #[test]
+    fn a_bus_does_not_skip_its_scheduled_wait() {
+        // MiWay lets it leave B at 12:13, five minutes early, and so reach C
+        // five minutes early.
+        let scene = || with_wait().bus_at(Some(600.0)).predict(|_| ());
+        assert_eq!(
+            scene().outlook("t1", 1),
+            estimated("12:18:00", Source::Miway)
+        );
+        assert_eq!(
+            scene().outlook("t1", 2),
+            estimated("12:28:00", Source::Miway)
+        );
+        // A bus that comes late leaves late.
+        let late = with_wait().predict(|p| p.stops[1].departure = Some(at("12:21:00")));
+        assert_eq!(late.outlook("t1", 1), estimated("12:21:00", Source::Miway));
+        // Once it has left early after all, the prediction stands.
+        let gone = with_wait().bus_at(Some(1500.0)).predict(|_| ());
+        assert_eq!(gone.outlook("t1", 1), Outlook::Passed);
+    }
+
+    #[test]
+    fn a_waiting_bus_has_not_left_when_its_prediction_runs_out() {
+        // B is 1,112 m along. MiWay's time to leave it passed long ago.
+        let waiting = with_wait()
+            .bus_at(Some(1112.0))
+            .predict(|p| p.stops[1].departure = Some(at("11:59:00")));
+        assert_eq!(
+            waiting.outlook("t1", 1),
+            estimated("12:18:00", Source::Position)
+        );
     }
 
     #[test]
