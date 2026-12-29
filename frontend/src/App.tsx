@@ -7,9 +7,12 @@ import { Notice } from './components/Notice';
 import { Sheet, type Snap } from './components/Sheet';
 import { RouteBadge } from './components/RouteBadge';
 import { TopBar } from './components/TopBar';
+import { Updated } from './components/Updated';
+import { AlertsHelp, RideAlerts } from './features/alerts/AlertsHelp';
+import { ReminderCard } from './features/alerts/ReminderCard';
 import { BusDetails } from './features/buses/BusDetails';
 import { BusList } from './features/buses/BusList';
-import { lastRide } from './features/journeys/Itinerary';
+import { expected, lastRide } from './features/journeys/Itinerary';
 import { JourneyView } from './features/journeys/JourneyView';
 import { PlacesForm } from './features/journeys/PlacesForm';
 import { Trips } from './features/journeys/Trips';
@@ -18,6 +21,7 @@ import { type Draft, SearchView } from './features/search/SearchView';
 import { LocationDenied, Settings } from './features/settings/Settings';
 import { Departures } from './features/stops/Departures';
 import { StopDetails } from './features/stops/StopDetails';
+import { reminderFor, useAlerts } from './hooks/useAlerts';
 import { useBusWithPhone } from './hooks/useBusWithPhone';
 import { useLocation } from './hooks/useLocation';
 import { useMedia } from './hooks/useMedia';
@@ -31,16 +35,27 @@ import { useMapFocus } from './map/useMapFocus';
 import { fetchRoute, fetchVehicles } from './services/api';
 import { loadRide, saveRide } from './services/preferences';
 import type { Journey, TripResponse } from './types/api';
-import type { ActiveRide, BranchChoice, Place, Position, Selection, View } from './types/ui';
+import type {
+  ActiveRide,
+  BranchChoice,
+  Place,
+  Position,
+  Reminder,
+  Selection,
+  View,
+} from './types/ui';
+import { newId } from './utils/ids';
 import { canInstallOnApple } from './utils/install';
 import { agedVehicles, busNumber } from './utils/live';
-import { metersBetween, placeHere, placeOf } from './utils/places';
+import { metersBetween, placeHere, placeOf, walkTo } from './utils/places';
 import { type RideState, isLeft, rideState } from './utils/ride';
 
 const REFRESH_MS = 15_000;
 /** An older reading no longer says where the phone is. */
 const FIX_EXPIRES_MS = 60_000;
 const NEAR_METERS = 800;
+/** A first guess for someone whose location is off. They can change it. */
+const USUAL_WALK_MINUTES = 5;
 /** Matches the layout rules in styles.css. */
 const COLUMN = '(min-width: 52rem), (max-height: 30rem) and (min-width: 36rem)';
 const HOME: View = { kind: 'home' };
@@ -65,11 +80,28 @@ export function App() {
   const [following, setFollowing] = useState(true);
   /** Counts presses of the location button. Each one moves the map again. */
   const [located, setLocated] = useState(0);
+  const alerts = useAlerts(ride, now);
+  /** Set once someone asked for alerts that this browser can't give. */
+  const [askedForAlerts, setAskedForAlerts] = useState(false);
+  const [tapped, setTapped] = useState(tappedAlert);
   const view = views.at(-1) ?? HOME;
 
   useEffect(() => {
     saveRide(ride);
   }, [ride]);
+
+  useEffect(() => {
+    // Opening the app again later must not repeat the tap.
+    if (tappedAlert() !== null) window.history.replaceState(null, '', '/');
+    if (!('serviceWorker' in navigator)) return;
+    const onMessage = ({ data }: MessageEvent<{ alert?: string } | null>) => {
+      if (data?.alert) setTapped(data.alert);
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onMessage);
+    };
+  }, []);
 
   const open = useCallback((next: View) => {
     setViews((previous) => {
@@ -133,6 +165,7 @@ export function App() {
   const secondTrip = useTrip(ride?.journey.rides[1]?.tripId ?? null, REFRESH_MS);
   const rideTrips = [firstTrip.data, secondTrip.data];
   const state = ride && rideState(ride, rideTrips);
+  const rideTrip = state?.leg === 1 ? secondTrip : firstTrip;
   const rideBusId = state ? (rideTrips[state.leg]?.vehicle?.id ?? null) : null;
   const confirmedByPhone = rideBusId !== null && rideBusId === busWithPhone;
   if (ride && state && confirmedByPhone && ride.boarded[state.leg] !== true) {
@@ -200,15 +233,42 @@ export function App() {
     else if (other.stopIds.length > 0) plan(other, to);
     else setDraft({ from: null, to, field: 'from' });
   };
-  const start = (journey: Journey, boarded = false) => {
-    setRide({ journey, startedAt: Date.now(), boarded: [boarded, false] });
+  const begin = (journey: Journey, boarded: boolean, reminder: Reminder | undefined) => {
+    setRide({
+      journey,
+      startedAt: now,
+      boarded: [boarded, false],
+      // The same ID, so that nothing is said twice.
+      alertId: reminder?.id ?? newId(),
+      walkMinutes: boarded
+        ? null
+        : (reminder?.walkMinutes ?? (phone && walkTo(phone, journey.rides[0].board.stop))),
+    });
+    if (reminder) alerts.cancel(reminder.id);
     setFollowing(true);
     setViews([HOME, { kind: 'ride' }]);
     setSnap('half');
     setLocated(0);
+  };
+  const start = (journey: Journey, boarded = false) => {
+    begin(journey, boarded, reminderFor(alerts.reminders, journey));
     // Asking here, after a tap, is when it makes sense to someone.
     if (location.status === 'off') location.turnOn();
   };
+  const remind = async (journey: Journey) => {
+    const isOn = alerts.status === 'on' || (alerts.status === 'off' && (await alerts.turnOn()));
+    setAskedForAlerts(!isOn);
+    if (!isOn) return;
+    const walk = phone && walkTo(phone, journey.rides[0].board.stop);
+    alerts.remind(journey, walk ?? USUAL_WALK_MINUTES);
+  };
+  // Tapping an alert leads to its trip, and "Leave now" starts it.
+  if (tapped !== null) {
+    setTapped(null);
+    const reminder = alerts.reminders.find(({ id }) => id === tapped);
+    if (reminder) begin(reminder.journey, false, reminder);
+    else if (ride && !isRiding) setViews([HOME, { kind: 'ride' }]);
+  }
   const endRide = () => {
     setRide(null);
     setViews([HOME]);
@@ -334,6 +394,12 @@ export function App() {
                 <Icon name="direction" />
                 Start
               </button>
+              {!reminderFor(alerts.reminders, shown) && (
+                <button type="button" className="button" onClick={() => void remind(shown)}>
+                  <Icon name="bell" />
+                  Remind me to leave
+                </button>
+              )}
             </div>
           )}
           {isRiding && ride && state && renderRideActions(ride, state)}
@@ -416,6 +482,7 @@ export function App() {
             here={phone}
             picked={picked}
             trips={[plannedFirst, plannedSecond]}
+            reminder={renderReminder()}
             onShow={setShown}
             onPick={(journey) => {
               setPicked(journey.rides[0].tripId);
@@ -441,6 +508,19 @@ export function App() {
               here={phone}
               problem={(firstTrip.error ?? secondTrip.error)?.message ?? null}
               confirmedByPhone={confirmedByPhone}
+              updated={
+                <Updated
+                  at={rideTrip.receivedAt}
+                  now={now}
+                  isLoading={rideTrip.loading}
+                  onRefresh={() => {
+                    firstTrip.refresh();
+                    secondTrip.refresh();
+                    live.refresh();
+                  }}
+                />
+              }
+              alerts={<RideAlerts alerts={alerts} />}
               onSelectBus={selectBus}
               onSelectStop={selectStop}
             />
@@ -458,6 +538,7 @@ export function App() {
             theme={theme.theme}
             onTheme={theme.choose}
             location={location}
+            alerts={alerts}
             onEditPlaces={() => {
               open({ kind: 'places' });
             }}
@@ -465,6 +546,15 @@ export function App() {
           />
         );
     }
+  }
+
+  function renderReminder() {
+    if (!shown || shown.rides[0].tripId !== picked) return null;
+    const reminder = reminderFor(alerts.reminders, shown);
+    if (!reminder) return askedForAlerts && <AlertsHelp status={alerts.status} />;
+    return (
+      <ReminderCard reminder={reminder} alerts={alerts} expected={expected(shown.rides[0].board)} />
+    );
   }
 
   function renderRideActions(current: ActiveRide, { leg, phase }: RideState) {
@@ -560,6 +650,22 @@ export function App() {
             <strong>Looks like you&apos;re on bus {busNumber(riding)}</strong>
             <span>Choose your stop to count the stops left</span>
           </button>
+        )}
+        {alerts.reminders.length > 0 && (
+          <section>
+            <h2>Reminders</h2>
+            {alerts.reminders.map((reminder) => (
+              <ReminderCard
+                key={reminder.id}
+                reminder={reminder}
+                alerts={alerts}
+                expected={null}
+                onStart={() => {
+                  start(reminder.journey);
+                }}
+              />
+            ))}
+          </section>
         )}
         {renderTrips()}
         {favourites.length > 0 && (
@@ -667,6 +773,9 @@ export function App() {
     return <Loading title="Loading departures" />;
   }
 }
+
+/** The alert that opened the app. See public/sw.js. */
+const tappedAlert = () => new URLSearchParams(window.location.search).get('alert');
 
 const busSelection = (id: string | null): Selection | null =>
   id === null ? null : { kind: 'bus', id };

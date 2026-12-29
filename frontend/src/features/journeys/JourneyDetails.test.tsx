@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { NOON, call, gymRide, homeRide, journeys, route, trip } from '../../test/fixtures';
 import type { Journey, JourneysResponse } from '../../types/api';
+import type { Position } from '../../types/ui';
 import { JourneyDetails, JourneyOptions } from './JourneyDetails';
 
 afterEach(cleanup);
@@ -10,7 +11,12 @@ afterEach(cleanup);
 const nothing = () => undefined;
 const stays: Journey = { transfer: 'stay_onboard', rides: [homeRide(), gymRide()] };
 
-const details = (journey: Journey = stays, later: Journey[] = [], onPick = nothing) =>
+const details = (
+  journey: Journey = stays,
+  later: Journey[] = [],
+  onPick = nothing,
+  here: Position | null = null,
+) =>
   render(
     <JourneyDetails
       response={journeys({ journeys: [journey, ...later] })}
@@ -18,7 +24,7 @@ const details = (journey: Journey = stays, later: Journey[] = [], onPick = nothi
       trips={[trip('t1', null), trip('t2', null)]}
       now={NOON}
       stops={route.stops}
-      here={null}
+      here={here}
       onPick={onPick}
       onSelectStop={nothing}
       onClose={nothing}
@@ -77,6 +83,14 @@ it('warns about an early bus', () => {
   const rides: Journey['rides'] = [homeRide({ board: board('12:16:10') }), gymRide()];
   expect(details({ transfer: 'stay_onboard', rides })).toContain(
     'This bus is running 2 min early. Leave sooner.',
+  );
+});
+
+it('says when to leave, in minutes and by the clock', () => {
+  // About 330 m north of the stop.
+  const here = { latitude: 43.583, longitude: -79.76 };
+  expect(details(stays, [], nothing, here)).toContain(
+    'Walk about 6 min (330 m)Leave within 12 min (about 12:12 p.m.)',
   );
 });
 

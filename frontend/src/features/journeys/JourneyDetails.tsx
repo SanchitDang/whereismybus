@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { PanelHeading } from '../../components/PanelHeading';
 import { NoDepartures, PredictionsWarning } from '../../components/ServiceNotices';
 import type { Call, Journey, JourneysResponse, RouteStop, TripResponse } from '../../types/api';
@@ -12,10 +14,12 @@ interface OptionsProps {
   response: JourneysResponse;
   now: number;
   onPick: (journey: Journey) => void;
+  /** Set while there may be more to list. */
+  onMore?: () => void;
 }
 
 /** The next journeys to choose from. */
-export function JourneyOptions({ response, now, onPick }: OptionsProps) {
+export function JourneyOptions({ response, now, onPick, onMore }: OptionsProps) {
   const { journeys, canceledDepartures, predictionsStatus } = response;
   return (
     <>
@@ -61,6 +65,11 @@ export function JourneyOptions({ response, now, onPick }: OptionsProps) {
           );
         })}
       </ul>
+      {onMore && (
+        <button type="button" className="button wide" onClick={onMore}>
+          Show later buses
+        </button>
+      )}
     </>
   );
 }
@@ -79,6 +88,8 @@ interface DetailsProps {
   now: number;
   stops: RouteStop[];
   here: Position | null;
+  /** The reminder for this bus, or why there can be none. */
+  reminder?: ReactNode;
   onPick: (journey: Journey) => void;
   onSelectStop: (id: string) => void;
   onClose: () => void;
@@ -86,7 +97,8 @@ interface DetailsProps {
 
 /** One journey, step by step. */
 export function JourneyDetails(props: DetailsProps) {
-  const { response, journey, trips, now, stops, here, onPick, onSelectStop, onClose } = props;
+  const { response, journey, trips, now, stops, here, reminder, onPick } = props;
+  const { onSelectStop, onClose } = props;
   const later = response.journeys.slice(response.journeys.indexOf(journey) + 1);
   return (
     <>
@@ -98,6 +110,7 @@ export function JourneyDetails(props: DetailsProps) {
       <Buses journey={journey} />
       <PredictionsWarning status={response.predictionsStatus} />
       <EarlyWarning board={journey.rides[0].board} />
+      {reminder}
       <Itinerary
         key={journey.rides[0].tripId}
         journey={journey}

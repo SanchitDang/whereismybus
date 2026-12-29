@@ -1,4 +1,5 @@
 import type {
+  AlertsRequest,
   DeparturesResponse,
   JourneysResponse,
   RouteResponse,
@@ -21,10 +22,15 @@ export class ApiError extends Error {
   }
 }
 
-async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+async function request(
+  path: string,
+  signal: AbortSignal,
+  options: RequestInit = {},
+): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(BASE_URL + path, {
+      ...options,
       signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
     });
   } catch (error) {
@@ -35,9 +41,11 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
 
   // A host's own error page is HTML, so the body may not be JSON.
   const body: unknown = await response.json().catch(() => null);
-  if (response.ok && body !== null) return body as T;
+  if (response.ok && (body !== null || response.status === 204)) return body;
   throw toApiError(body);
 }
+
+const get = async <T>(path: string, signal: AbortSignal) => (await request(path, signal)) as T;
 
 function toApiError(body: unknown): ApiError {
   if (typeof body === 'object' && body !== null && 'error' in body) {
@@ -58,10 +66,29 @@ export const fetchDepartures = (stopId: string, limit: number, signal: AbortSign
     signal,
   );
 
-export const fetchJourneys = (from: string[], to: string[], signal: AbortSignal) => {
+export const fetchJourneys = (
+  from: string[],
+  to: string[],
+  limit: number | null,
+  signal: AbortSignal,
+) => {
   const ids = (stops: string[]) => stops.map(encodeURIComponent).join(',');
-  return get<JourneysResponse>(`/api/v1/journeys?from=${ids(from)}&to=${ids(to)}`, signal);
+  const most = limit === null ? '' : `&limit=${limit}`;
+  return get<JourneysResponse>(`/api/v1/journeys?from=${ids(from)}&to=${ids(to)}${most}`, signal);
 };
 
 export const fetchTrip = (tripId: string, signal: AbortSignal) =>
   get<TripResponse>(`/api/v1/trips/${encodeURIComponent(tripId)}`, signal);
+
+export const fetchAlertKey = async (signal: AbortSignal) =>
+  (await get<{ key: string }>('/api/v1/alerts/key', signal)).key;
+
+export const setAlerts = (id: string, body: AlertsRequest, signal: AbortSignal) =>
+  request(`/api/v1/alerts/${id}`, signal, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+export const removeAlerts = (id: string, signal: AbortSignal) =>
+  request(`/api/v1/alerts/${id}`, signal, { method: 'DELETE' });

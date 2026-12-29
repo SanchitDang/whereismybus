@@ -13,7 +13,9 @@ use whereismybus_backend::{
     api::{self, AppState},
     config::Config,
     services::{
+        alerts::Alerts,
         live_feed::{LiveFeed, MIWAY_PREDICTIONS_URL, MIWAY_VEHICLES_URL},
+        push::{PUSH_SERVICES, Push},
         schedule_store::ScheduleStore,
         static_feed_client::{MIWAY_STATIC_URL, StaticFeedClient},
     },
@@ -56,11 +58,22 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let state = AppState {
         schedules,
         live: Arc::new(LiveFeed::new(MIWAY_VEHICLES_URL, MIWAY_PREDICTIONS_URL)?),
+        alerts: Arc::new(Alerts::new(Push::new(PUSH_SERVICES)?)),
         freshness: config.freshness,
         now: Utc::now,
     };
+    let alerts = Arc::clone(&state.alerts);
+    tokio::spawn(Arc::clone(&alerts).keep_watch(
+        Arc::clone(&state.schedules),
+        Arc::clone(&state.live),
+        state.freshness,
+        state.now,
+    ));
     axum::serve(listener, api::router(&config, state))
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            alerts.say_goodbye(Utc::now()).await;
+        })
         .await?;
 
     tracing::info!("server stopped");

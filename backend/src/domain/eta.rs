@@ -115,6 +115,36 @@ impl<'a> Estimator<'a> {
         }
     }
 
+    /// What is known about every stop of a trip, in order.
+    pub fn trip_outlooks(&self, trip: &Trip, service_date: NaiveDate) -> Vec<Outlook> {
+        let mut outlooks: Vec<Outlook> = (0..trip.stop_times.len())
+            .filter_map(|index| Visit::new(trip, service_date, index))
+            .map(|visit| {
+                // Someone can still get on a bus that waits, so it is there
+                // until it leaves.
+                let moment = if visit.index == 0 || waits_at(&visit) {
+                    Moment::Departure
+                } else {
+                    Moment::Arrival
+                };
+                self.outlook(&visit, moment)
+            })
+            .collect();
+        // A bus that has left one stop has left all those before it, even where
+        // the feed says nothing about them.
+        if let Some(last) = outlooks
+            .iter()
+            .rposition(|outlook| *outlook == Outlook::Passed)
+        {
+            for outlook in &mut outlooks[..last] {
+                if *outlook != Outlook::Canceled {
+                    *outlook = Outlook::Passed;
+                }
+            }
+        }
+        outlooks
+    }
+
     /// What this trip's own live data says.
     fn own_outlook(&self, visit: &Visit<'_>, moment: Moment) -> Outlook {
         let bus = self

@@ -23,7 +23,12 @@ use whereismybus_backend::{
         FeedEntity, FeedHeader, FeedMessage, Position, StopTimeEvent, StopTimeUpdate,
         TripDescriptor, TripUpdate, VehicleDescriptor, VehiclePosition,
     },
-    services::{live_feed::LiveFeed, schedule_store::ScheduleStore},
+    services::{
+        alerts::Alerts,
+        live_feed::LiveFeed,
+        push::{PUSH_SERVICES, Push},
+        schedule_store::ScheduleStore,
+    },
 };
 
 const LIMITS: FreshnessLimits = FreshnessLimits {
@@ -171,6 +176,7 @@ impl App {
         let state = AppState {
             schedules: Arc::new(ScheduleStore::new(schedule())),
             live: Arc::new(live.unwrap()),
+            alerts: Arc::new(Alerts::new(Push::new(PUSH_SERVICES).unwrap())),
             freshness: LIMITS,
             now,
         };

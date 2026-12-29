@@ -1,5 +1,6 @@
 //! The HTTP layer: routes, handlers and middleware.
 
+mod alerts;
 mod health;
 mod journeys;
 mod parts;
@@ -10,9 +11,9 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{MatchedPath, Request},
+    extract::{DefaultBodyLimit, MatchedPath, Request},
     http::{HeaderName, HeaderValue, Method, header},
-    routing::get,
+    routing::{get, put},
 };
 use chrono::{DateTime, Utc};
 use tower_http::{
@@ -26,7 +27,7 @@ use crate::{
     config::Config,
     domain::live::FreshnessLimits,
     error::ApiError,
-    services::{live_feed::LiveFeed, schedule_store::ScheduleStore},
+    services::{alerts::Alerts, live_feed::LiveFeed, schedule_store::ScheduleStore},
 };
 
 /// What handlers share. Axum clones it for every request, which is cheap: an
@@ -35,6 +36,7 @@ use crate::{
 pub struct AppState {
     pub schedules: Arc<ScheduleStore>,
     pub live: Arc<LiveFeed>,
+    pub alerts: Arc<Alerts>,
     pub freshness: FreshnessLimits,
     /// The clock, as a function so that tests can choose the time.
     pub now: fn() -> DateTime<Utc>,
@@ -50,11 +52,15 @@ fn cached<T>(policy: &'static str, body: T) -> Cached<T> {
     )
 }
 
+/// Far more than any request needs.
+const MAX_BODY_BYTES: usize = 8 * 1024;
+
 /// Builds the application. `&Config` borrows the settings: the caller keeps
 /// ownership, and only the origins needed by CORS are copied.
 pub fn router(config: &Config, state: AppState) -> Router {
     let cors = CorsLayer::new()
-        .allow_methods([Method::GET])
+        .allow_methods([Method::GET, Method::PUT, Method::DELETE])
+        .allow_headers([header::CONTENT_TYPE])
         .allow_origin(config.allowed_origins.clone());
 
     Router::new()
@@ -68,6 +74,12 @@ pub fn router(config: &Config, state: AppState) -> Router {
         )
         .route("/api/v1/journeys", get(journeys::journeys))
         .route("/api/v1/trips/{trip_id}", get(schedule::trip))
+        .route("/api/v1/alerts/key", get(alerts::key))
+        .route(
+            "/api/v1/alerts/{id}",
+            put(alerts::set).delete(alerts::remove),
+        )
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .fallback(async || ApiError::NotFound)
         .method_not_allowed_fallback(async || ApiError::MethodNotAllowed)
         .with_state(state)

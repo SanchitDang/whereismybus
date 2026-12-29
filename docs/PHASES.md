@@ -2,7 +2,7 @@
 
 This is the project's record of what is decided, done and next. Tick an item only when it is on `dev` and its checks pass. When a decision changes, update the table here and the relevant document in the same commit.
 
-**Current phase:** 8, Map-first interface and rides
+**Current phase:** 9, Alerts
 
 ## Decisions
 
@@ -29,7 +29,8 @@ This is the project's record of what is decided, done and next. Tick an item onl
 | Offline use | The app's own files only, never bus data | Old positions must not pass for live ones |
 | Bus changes | Shown and labelled "Change buses" | "Stay onboard" is only for confirmed same-bus trips |
 | Map | MapLibre with OpenFreeMap tiles, replacing Leaflet | Free, without keys or limits, and has a dark style |
-| Location | Used only on the device, and asked for after a tap | Nobody's movements reach the server |
+| Location | Used only on the device, and asked for after a tap | Nobody's movements reach the server. Alerts send the minutes to walk, never the place |
+| Alerts | Web Push from the server, kept in memory | A locked phone stops the app, so only the server can speak up. No database or secret is needed, but a restart ends them |
 | Being onboard | Phone and bus must move together for 200 m, compared at the time of each bus report | Someone at a stop is close to buses too |
 | Matching predictions | By stop ID, not sequence number | MiWay's numbers shift after the wait at Meadowvale GO |
 | Database | None for now | No current need |
@@ -116,6 +117,14 @@ This is the project's record of what is decided, done and next. Tick an item onl
 - [x] Follow Google Maps' transport screens: start and end card, list of trips, one trip step by step with stops that unfold, Start and End always in reach, and a strip that leads back to the trip
 - [x] Recently searched stops
 - [ ] Check on a real iPhone during a real ride
+
+## Phase 9: Alerts
+
+- [x] Reminders that say when to leave, and if the bus runs early, late or not at all
+- [x] Alerts 3 stops and 1 stop before getting off or changing buses
+- [x] Refresh button and the age of the times, on trips
+- [x] Later buses today, so that a reminder can be set further ahead
+- [ ] Release, then check on a real iPhone: permission, a locked phone and a real ride
 
 ## Open items
 

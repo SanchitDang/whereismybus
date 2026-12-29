@@ -2,6 +2,8 @@
  * Lets the installed app open without a connection. It keeps only the app's own
  * files. Bus data is never kept, so an old position can't pass for a live one,
  * and map tiles are left to the browser.
+ *
+ * It also shows alerts, which arrive while the app is closed.
  */
 const CACHE = 'app-v1';
 const PAGE = '/';
@@ -56,6 +58,34 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
+});
+
+/** Browsers insist that every push shows something. */
+self.addEventListener('push', (event) => {
+  const { id, title, body } = event.data.json();
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icon-192.png',
+      // A newer alert about the same trip takes the place of the last one, but
+      // still makes a sound.
+      tag: id,
+      renotify: true,
+      data: { id },
+    }),
+  );
+});
+
+async function openAlert(id) {
+  const [open] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (!open) return self.clients.openWindow(`/?alert=${encodeURIComponent(id)}`);
+  open.postMessage({ alert: id });
+  return open.focus();
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(openAlert(event.notification.data.id));
 });
 
 self.addEventListener('fetch', (event) => {

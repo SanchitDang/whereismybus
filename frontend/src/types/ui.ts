@@ -35,6 +35,17 @@ export interface ActiveRide {
   startedAt: number;
   /** Whether they are on the bus of each ride. */
   boarded: boolean[];
+  /** Names this trip's alerts to the server. */
+  alertId: string;
+  /** The walk to the first stop. `null` if there is none, or nobody knows. */
+  walkMinutes: number | null;
+}
+
+/** A bus to be told about in time to walk to it. */
+export interface Reminder {
+  id: string;
+  journey: Journey;
+  walkMinutes: number;
 }
 
 export type View =

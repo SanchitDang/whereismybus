@@ -11,6 +11,7 @@ A mobile-first live bus tracker, starting with MiWay Route 90 (Terragar-Copenhag
 - Full-screen live map, with stale positions clearly marked, under a panel that swipes up and down
 - Search for a trip by its pick-up and drop-off stops, or from where you are
 - Follow a trip: stops left, the next stop and arrival times, noticing by itself when you are on the bus
+- Alerts, even with the phone locked: when to leave, if the bus runs early or late, and when to get off
 - Which side of the street each bus stops at
 - Light and dark colours
 - Route lines and stops for both branches

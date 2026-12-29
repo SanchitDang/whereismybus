@@ -91,3 +91,14 @@ export function placeHere(here: Position, stops: RouteStop[]): Place {
 
 /** A guess at the walk, as streets are longer than a straight line. */
 export const walkMinutes = (meters: number) => Math.max(1, Math.ceil((meters * 1.3) / 80));
+
+/** Beyond this, someone is surely not walking to the stop. */
+const LONGEST_WALK_METERS = 2500;
+/** Closer than this, they are there already. */
+const AT_STOP_METERS = 40;
+
+/** Minutes to walk to a stop, or `null` if there is no walk to speak of. */
+export function walkTo(here: Position, stop: Position): number | null {
+  const meters = metersBetween(here, stop);
+  return meters > LONGEST_WALK_METERS || meters < AT_STOP_METERS ? null : walkMinutes(meters);
+}

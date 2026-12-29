@@ -14,7 +14,12 @@ use whereismybus_backend::{
     api::{self, AppState},
     config::Config,
     domain::{live::FreshnessLimits, schedule::Schedule},
-    services::{live_feed::LiveFeed, schedule_store::ScheduleStore},
+    services::{
+        alerts::Alerts,
+        live_feed::LiveFeed,
+        push::{PUSH_SERVICES, Push},
+        schedule_store::ScheduleStore,
+    },
 };
 
 const LIMITS: FreshnessLimits = FreshnessLimits {
@@ -96,6 +101,7 @@ async fn send_at(
         schedules: Arc::new(ScheduleStore::new(schedule())),
         // Nothing listens here, so these tests also cover a MiWay outage.
         live: Arc::new(LiveFeed::new("http://127.0.0.1:1/", "http://127.0.0.1:1/").unwrap()),
+        alerts: Arc::new(Alerts::new(Push::new(PUSH_SERVICES).unwrap())),
         freshness: LIMITS,
         now,
     };

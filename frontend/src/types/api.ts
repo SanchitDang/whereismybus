@@ -154,3 +154,13 @@ export interface TripResponse {
     stayOnboard: boolean;
   } | null;
 }
+
+export interface AlertsRequest {
+  subscription: PushSubscription;
+  /** A reminder ends when the bus leaves. A ride goes on to the last stop. */
+  purpose: 'reminder' | 'ride';
+  rides: { tripId: string; board: string; alight: string }[];
+  departure: string;
+  walkMinutes: number | null;
+  onBoard: boolean;
+}

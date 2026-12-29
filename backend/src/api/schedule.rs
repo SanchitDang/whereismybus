@@ -353,26 +353,7 @@ pub async fn trip(
             .is_some_and(|confirmed| confirmed.id == next.id)
     };
 
-    let outlooks: Vec<Outlook> = (0..trip.stop_times.len())
-        .filter_map(|index| Visit::new(trip, service_date, index))
-        .map(|visit| {
-            // Someone can still get on a bus that waits, so it is there until it
-            // leaves.
-            let waits = visit.stop_time.departure > visit.stop_time.arrival;
-            let moment = if visit.index == 0 || waits {
-                Moment::Departure
-            } else {
-                Moment::Arrival
-            };
-            estimator.outlook(&visit, moment)
-        })
-        .collect();
-    // A bus that has left one stop has left all those before it, even where the
-    // feed says nothing about them.
-    let left = outlooks
-        .iter()
-        .rposition(|outlook| *outlook == Outlook::Passed)
-        .map_or(0, |index| index + 1);
+    let outlooks = estimator.trip_outlooks(trip, service_date);
 
     let body = TripResponse {
         id: trip.id.clone(),
@@ -393,11 +374,6 @@ pub async fn trip(
             .zip(&outlooks)
             .enumerate()
             .filter_map(|(index, (stop_time, &outlook))| {
-                let outlook = match outlook {
-                    Outlook::Canceled => Outlook::Canceled,
-                    _ if index < left => Outlook::Passed,
-                    other => other,
-                };
                 let estimate = match outlook {
                     Outlook::Estimated(estimate) => Some(estimate),
                     Outlook::ScheduleOnly | Outlook::Passed | Outlook::Canceled => None,

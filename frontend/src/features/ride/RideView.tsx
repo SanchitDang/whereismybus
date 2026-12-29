@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { StopSide } from '../../components/StopSide';
 import type { RouteStop, TripResponse } from '../../types/api';
 import type { ActiveRide, Position } from '../../types/ui';
@@ -18,6 +20,9 @@ interface Props {
   problem: string | null;
   /** Whether the phone was seen moving with this bus. */
   confirmedByPhone: boolean;
+  /** How old the times are, and whether alerts are on. */
+  updated: ReactNode;
+  alerts: ReactNode;
   onSelectBus: (id: string) => void;
   onSelectStop: (id: string) => void;
 }
@@ -25,7 +30,8 @@ interface Props {
 const AT_STOP_METERS = 60;
 
 export function RideView(props: Props) {
-  const { ride, state, trips, stops, now, here, problem, confirmedByPhone } = props;
+  const { ride, state, trips, stops, now, here, problem, confirmedByPhone, updated, alerts } =
+    props;
   const { onSelectBus, onSelectStop } = props;
   const { journey } = ride;
   const { leg, phase } = state;
@@ -47,6 +53,7 @@ export function RideView(props: Props) {
 
   return (
     <section className="ride" data-branch={current.branch}>
+      {updated}
       {problem && <p className="warning">Not updating. {problem}</p>}
 
       {phase.kind === 'waiting' && (
@@ -126,6 +133,7 @@ export function RideView(props: Props) {
       {phase.kind === 'riding' && confirmedByPhone && (
         <p className="hint">Your phone is moving with this bus.</p>
       )}
+      {phase.kind !== 'arrived' && phase.kind !== 'missed' && alerts}
       {vehicle && (
         <button
           type="button"
