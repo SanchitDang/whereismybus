@@ -2,10 +2,12 @@ import { useMemo } from 'react';
 
 import { expected } from '../features/journeys/Itinerary';
 import type { Journey, RouteResponse, TripResponse, Vehicle } from '../types/api';
-import type { Fix, Position, View } from '../types/ui';
+import type { Ends, Fix, Position, View } from '../types/ui';
+import { walkStart } from '../utils/places';
 import { type RideState, expectedAt, isLeft, nextStop } from '../utils/ride';
 import { minutesUntil } from '../utils/time';
 import type { Camera } from './RouteMap';
+import type { Pin } from './markers';
 
 interface Input {
   view: View;
@@ -15,6 +17,8 @@ interface Input {
   busTrip: TripResponse | null;
   /** The journey being planned or ridden, with the trip of each ride. */
   journey: Journey | null;
+  /** Where that journey starts and ends, beyond its stops. */
+  ends: Ends | null;
   first: TripResponse | null;
   second: TripResponse | null;
   /** Set only for a journey under way. */
@@ -30,6 +34,8 @@ export interface MapFocus {
   marked: ReadonlyMap<string, string | null>;
   ahead: ReadonlySet<string> | null;
   camera: Camera | null;
+  pins: Pin[];
+  walks: [Position, Position][];
 }
 
 /** Decides what the map stresses and where it looks, for what is open now. */
@@ -41,6 +47,7 @@ export function useMapFocus(input: Input): MapFocus {
     bus,
     busTrip,
     journey,
+    ends,
     first,
     second,
     ride,
@@ -115,7 +122,30 @@ export function useMapFocus(input: Input): MapFocus {
     return { shapeIds: [], marked, ahead: null };
   }, [savedStops, journey, first, second, leg, phase, minutes, hasBus, busTrip]);
 
-  return { ...drawing, camera: look() };
+  const board = journey?.rides[0].board.stop;
+  const alight = (journey?.rides[1] ?? journey?.rides[0])?.alight.stop;
+  const isWalking = ride === null || (leg === 0 && phase === 'waiting');
+  const origin =
+    !board || !isWalking
+      ? null
+      : ride || ends?.from.here
+        ? walkStart(phone, ends?.from, board)
+        : (ends?.from.position ?? null);
+  const around = useMemo(() => {
+    const pins: Pin[] = [];
+    const walks: [Position, Position][] = [];
+    if (ends?.from.position && !ends.from.here) {
+      pins.push({ ...ends.from.position, kind: 'from', label: `Start: ${ends.from.label}` });
+    }
+    if (ends?.to.position) {
+      pins.push({ ...ends.to.position, kind: 'to', label: `End: ${ends.to.label}` });
+      if (alight) walks.push([alight, ends.to.position]);
+    }
+    if (origin && board) walks.push([origin, board]);
+    return { pins, walks };
+  }, [ends, origin, board, alight]);
+
+  return { ...drawing, ...around, camera: look() };
 
   function look(): Camera | null {
     if (located > 0 && phone) return { key: `phone ${located}`, points: [phone] };
@@ -129,13 +159,13 @@ export function useMapFocus(input: Input): MapFocus {
       return stop ? { key: `stop ${stop.id}`, points: [stop] } : null;
     }
     if (journey) {
-      const ends = journey.rides.flatMap((item) => [item.board.stop, item.alight.stop]);
+      const calls = journey.rides.flatMap((item) => [item.board.stop, item.alight.stop]);
       const between: Position[] = [first, second]
         .flatMap((trip) => trip?.stops ?? [])
         .filter((stop) => drawing.ahead?.has(stop.id));
       // Following takes over once they are on the bus.
       if (phase === 'riding') return null;
-      const [board] = ends;
+      const [board] = calls;
       if (phase === 'waiting' && board) {
         return {
           key: `wait ${board.id} ${phone !== null}`,
@@ -144,7 +174,7 @@ export function useMapFocus(input: Input): MapFocus {
       }
       return {
         key: `trip ${journey.rides.map((item) => item.tripId).join()} ${between.length > 0}`,
-        points: [...ends, ...between],
+        points: [...calls, ...between, ...around.pins],
       };
     }
     if (!route) return null;

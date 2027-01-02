@@ -25,13 +25,24 @@ export interface Place {
   label: string;
   detail: string;
   stopIds: string[];
+  /** Set for a place that is not itself a stop, such as an address. It stays on
+   * this device. */
+  position?: Position;
   /** Marks the place that stands for where the phone was when it was chosen. */
   here?: boolean;
+}
+
+/** Where a trip really starts and ends, beyond its stops. */
+export interface Ends {
+  from: Place;
+  to: Place;
 }
 
 /** A journey that someone has started. */
 export interface ActiveRide {
   journey: Journey;
+  /** Missing for a ride started from a bus, or saved by an older version. */
+  ends?: Ends | undefined;
   startedAt: number;
   /** Whether they are on the bus of each ride. */
   boarded: boolean[];
@@ -45,6 +56,7 @@ export interface ActiveRide {
 export interface Reminder {
   id: string;
   journey: Journey;
+  ends?: Ends | undefined;
   walkMinutes: number;
 }
 

@@ -1,5 +1,11 @@
 import type { Branch, Vehicle } from '../types/api';
+import type { Position } from '../types/ui';
 import { branchNames, busNumber, motionText } from '../utils/live';
+
+export interface Pin extends Position {
+  kind: 'from' | 'to';
+  label: string;
+}
 
 export const branchColors: Record<'light' | 'dark', Record<Branch, string>> = {
   light: { terragar: '#087f5b', copenhagen: '#2563eb', other: '#52606d' },
@@ -49,6 +55,15 @@ export function labelElement(text: string): HTMLElement {
   const label = element('map-label');
   label.textContent = text;
   return label;
+}
+
+/** Where a trip starts or ends, if that is not a stop. */
+export function pinElement({ kind, label }: Pin): HTMLElement {
+  const pin = element('map-pin');
+  pin.dataset.kind = kind;
+  pin.setAttribute('role', 'img');
+  pin.setAttribute('aria-label', label);
+  return pin;
 }
 
 export const phoneElement = () => {

@@ -387,6 +387,28 @@ h2:focus {
   font-weight: 700;
   pointer-events: none;
 }
+/* The tip of the pin, at the bottom, marks the place. */
+.map-pin {
+  width: 1.5rem;
+  height: 2rem;
+  pointer-events: none;
+}
+.map-pin::before {
+  content: '';
+  position: absolute;
+  top: 0.125rem;
+  left: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 3px solid white;
+  border-radius: 50% 50% 0 50%;
+  background: #d93025;
+  box-shadow: 1px 1px 4px rgb(0 0 0 / 45%);
+  rotate: 45deg;
+}
+.map-pin[data-kind='from']::before {
+  background: #1a73e8;
+}
 .phone-dot {
   width: 1.25rem;
   height: 1.25rem;
@@ -711,6 +733,10 @@ button.row .row-lead {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
+}
+.button:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 .button.wide {
   width: 100%;
@@ -1045,7 +1071,7 @@ fieldset .hint {
 .walk > strong {
   grid-column: 1 / -1;
 }
-.walk > span:not(.here-dot) {
+.walk > span:not(.here-dot, .end-dot) {
   display: grid;
   color: var(--muted);
 }
@@ -1057,6 +1083,25 @@ fieldset .hint {
   bottom: 1rem;
   left: 0.4375rem;
   color: var(--muted);
+}
+.walk.last {
+  padding-top: 0.75rem;
+  border-bottom: 0;
+}
+.walk.last > .icon {
+  top: 1.25rem;
+  bottom: auto;
+}
+.end-dot {
+  position: absolute;
+  bottom: 2rem;
+  left: 1.125rem;
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 3px solid #d93025;
+  border-radius: 50%;
+  background: var(--surface);
+  translate: -50% 0;
 }
 .here-dot {
   position: absolute;
@@ -1411,6 +1456,14 @@ fieldset .hint {
   background: none;
   text-align: left;
 }
+.suggestions li > button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.suggestions li.credit {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
 .suggestions .icon {
   color: var(--muted);
 }
@@ -1434,6 +1487,34 @@ footer {
   margin-top: 1.5rem;
   color: var(--muted);
   font-size: 0.875rem;
+}
+
+/* Takes the sheet's place while someone chooses a spot on the map. */
+.app[data-picking='true'] {
+  --shown: calc(9.5rem + var(--safe));
+}
+.app[data-picking='true'] .sheet {
+  visibility: hidden;
+}
+.app[data-picking='true'] .map canvas {
+  cursor: crosshair;
+}
+.pick-spot {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  align-content: space-between;
+  min-height: calc(9.5rem + var(--safe));
+  padding: 1rem 1rem calc(1rem + var(--safe));
+  border-radius: 1.125rem 1.125rem 0 0;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.pick-spot p {
+  color: var(--muted);
 }
 
 /* Beside a wide map, or on a phone on its side, the sheet is a fixed column.
@@ -1470,6 +1551,7 @@ footer {
     width: 25rem;
   }
   .search,
+  .pick-spot,
   .dock {
     right: auto;
     width: 25rem;

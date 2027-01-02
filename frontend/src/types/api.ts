@@ -109,6 +109,9 @@ export interface Ride {
   vehicle: BusSummary | null;
   board: Call;
   alight: Call;
+  /** Every stop that would do, if asked for. Missing from older servers. */
+  boardChoices?: Call[];
+  alightChoices?: Call[];
 }
 
 /** One ride, or two that meet at Meadowvale. */

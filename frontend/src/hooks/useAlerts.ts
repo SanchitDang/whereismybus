@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import { type AlertPlan, canReceiveAlerts, syncAlerts } from '../services/alerts';
 import { loadAlertsOn, loadReminders, saveAlertsOn, saveReminders } from '../services/preferences';
 import type { Journey } from '../types/api';
-import type { ActiveRide, Reminder } from '../types/ui';
+import type { ActiveRide, Ends, Reminder } from '../types/ui';
 import { newId } from '../utils/ids';
 import { canInstallOnApple } from '../utils/install';
 import { usePolling } from './usePolling';
@@ -25,7 +25,7 @@ export interface Alerts {
   /** Asks for permission, so call it straight from a tap. */
   turnOn: () => Promise<boolean>;
   turnOff: () => void;
-  remind: (journey: Journey, walkMinutes: number) => void;
+  remind: (journey: Journey, walkMinutes: number, ends?: Ends) => void;
   setWalk: (id: string, walkMinutes: number) => void;
   cancel: (id: string) => void;
 }
@@ -104,8 +104,8 @@ export function useAlerts(ride: ActiveRide | null, now: number): Alerts {
     change(() => []);
   }, [change]);
   const remind = useCallback(
-    (journey: Journey, walkMinutes: number) => {
-      change((previous) => [...previous, { id: newId(), journey, walkMinutes }]);
+    (journey: Journey, walkMinutes: number, ends?: Ends) => {
+      change((previous) => [...previous, { id: newId(), journey, ends, walkMinutes }]);
     },
     [change],
   );

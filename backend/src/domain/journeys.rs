@@ -71,6 +71,15 @@ pub struct Plan<'a> {
     pub canceled: Vec<Call<'a>>,
 }
 
+impl Plan<'_> {
+    /// Drops journeys that leave earlier than another without arriving earlier.
+    /// This is wrong if the other one means a longer walk, which only the
+    /// traveller's device knows.
+    pub fn drop_pointless(&mut self) {
+        drop_pointless(&mut self.journeys);
+    }
+}
+
 pub struct Planner<'a> {
     pub estimator: &'a Estimator<'a>,
     pub from: &'a [StopId],
@@ -89,8 +98,52 @@ impl<'a> Planner<'a> {
         plan.canceled.sort_by_key(|call| call.scheduled);
         plan.journeys
             .sort_by_key(|journey| journey.first.board.expected());
-        drop_pointless(&mut plan.journeys);
         plan
+    }
+
+    /// Every stop of the starting place where this journey's first bus can
+    /// still be caught. Only the traveller's device knows which is nearest.
+    pub fn boarding_choices(&self, journey: &Journey<'a>) -> Vec<Call<'a>> {
+        let Visit {
+            trip, service_date, ..
+        } = journey.first.board.visit;
+        (0..journey.first.alight.visit.index)
+            .filter(|&index| {
+                let stop_time = &trip.stop_times[index];
+                stop_time.can_board && self.from.contains(&stop_time.stop_id)
+            })
+            .filter_map(|index| self.call(trip, service_date, index, Moment::Departure))
+            .filter(|call| {
+                call.outlook != Outlook::Canceled
+                    && call.outlook.is_upcoming(call.scheduled, self.estimator.now)
+            })
+            .collect()
+    }
+
+    /// Every stop of the destination that this journey's last bus serves, from
+    /// the first one it reaches.
+    pub fn alighting_choices(&self, journey: &Journey<'a>) -> Vec<Call<'a>> {
+        let last = match &journey.onward {
+            Onward::None => &journey.first,
+            Onward::StayOnboard(ride) | Onward::ChangeBuses(ride) => ride,
+        };
+        let Visit {
+            trip,
+            service_date,
+            index: first_match,
+            ..
+        } = last.alight.visit;
+        (first_match..trip.stop_times.len())
+            .filter(|&index| self.to.contains(&trip.stop_times[index].stop_id))
+            .filter_map(|index| {
+                let mut call = self.call(trip, service_date, index, Moment::Arrival)?;
+                if matches!(journey.onward, Onward::StayOnboard(_)) {
+                    self.carry_delay(&journey.first, &mut call, Moment::Arrival);
+                }
+                Some(call)
+            })
+            .filter(|call| !matches!(call.outlook, Outlook::Canceled | Outlook::Passed))
+            .collect()
     }
 
     fn add_journey(&self, plan: &mut Plan<'a>, trip: &'a Trip, date: NaiveDate) {
@@ -151,20 +204,19 @@ impl<'a> Planner<'a> {
             .schedule
             .stay_onboard_for(trip, service_date)?;
         let mut ride = self.onward_ride(next, service_date)?;
-        // It is one bus, so what delays the first ride delays the second.
-        if let Outlook::Estimated(Estimate { time, .. }) = first.alight.outlook {
-            for (call, moment) in [
-                (&mut ride.board, Moment::Departure),
-                (&mut ride.alight, Moment::Arrival),
-            ] {
-                if call.outlook == Outlook::ScheduleOnly
-                    && let Some(estimate) = self.estimator.after_arrival(time, &call.visit, moment)
-                {
-                    call.outlook = Outlook::Estimated(estimate);
-                }
-            }
-        }
+        self.carry_delay(first, &mut ride.board, Moment::Departure);
+        self.carry_delay(first, &mut ride.alight, Moment::Arrival);
         Some(ride)
+    }
+
+    /// It is one bus, so what delays the first ride delays the second.
+    fn carry_delay(&self, first: &Ride<'a>, call: &mut Call<'a>, moment: Moment) {
+        if call.outlook == Outlook::ScheduleOnly
+            && let Outlook::Estimated(Estimate { time, .. }) = first.alight.outlook
+            && let Some(estimate) = self.estimator.after_arrival(time, &call.visit, moment)
+        {
+            call.outlook = Outlook::Estimated(estimate);
+        }
     }
 
     fn next_bus(&self, first: &Ride<'a>) -> Option<Ride<'a>> {
@@ -211,7 +263,6 @@ impl<'a> Planner<'a> {
     }
 }
 
-/// Drops journeys that leave earlier than another without arriving earlier.
 /// Staying onboard is kept over a change, which can go wrong.
 fn drop_pointless(journeys: &mut Vec<Journey<'_>>) {
     let changes = |journey: &Journey<'_>| matches!(journey.onward, Onward::ChangeBuses(_));
@@ -299,7 +350,8 @@ mod tests {
                 clock(&ride.alight)
             )
         };
-        let plan = planner.plan([TODAY.parse().unwrap()]);
+        let mut plan = planner.plan([TODAY.parse().unwrap()]);
+        plan.drop_pointless();
         plan.canceled
             .iter()
             .map(|call| format!("cancelled {}", clock(call)))
@@ -341,6 +393,75 @@ mod tests {
         assert_eq!(
             plan(data(), &["B", "C"], &["X", "Y"], &[])[0],
             "t1 C 12:20 > D 12:30, stay, t2 A 12:32 > X 12:42"
+        );
+    }
+
+    /// The stops to choose from at each end of the first journey.
+    fn choices(from: &[&str], to: &[&str], predictions: &[TripPrediction]) -> [Vec<String>; 2] {
+        let schedule = Schedule::new(data()).unwrap();
+        let estimator = Estimator {
+            schedule: &schedule,
+            buses: Vec::new(),
+            predictions,
+            limits: LIMITS,
+            now: at("12:05:00"),
+        };
+        let ids = |stops: &[&str]| stops.iter().map(|&id| id.into()).collect::<Vec<StopId>>();
+        let (from, to) = (ids(from), ids(to));
+        let planner = Planner {
+            estimator: &estimator,
+            from: &from,
+            to: &to,
+        };
+        let plan = planner.plan([TODAY.parse().unwrap()]);
+        let journey = &plan.journeys[0];
+        [
+            planner.boarding_choices(journey),
+            planner.alighting_choices(journey),
+        ]
+        .map(|calls| {
+            calls
+                .iter()
+                .map(|call| {
+                    let time = call.expected() - Duration::hours(5);
+                    format!("{} {}", call.visit.stop_time.stop_id, time.format("%H:%M"))
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn lists_every_stop_that_would_do() {
+        assert_eq!(
+            choices(&["B", "C"], &["X", "Y"], &[]),
+            [vec!["B 12:10", "C 12:20"], vec!["X 12:42", "Y 12:52"]]
+        );
+        // On one ride, every way on comes before every way off.
+        assert_eq!(
+            choices(&["B"], &["C", "D"], &[]),
+            [vec!["B 12:10"], vec!["C 12:20", "D 12:30"]]
+        );
+    }
+
+    #[test]
+    fn choices_follow_live_times() {
+        let order = ["A", "B", "C", "D"];
+        let early = predict(
+            "t1",
+            order,
+            ["11:58:00", "12:03:00", "12:14:00", "12:24:00"],
+        );
+        // It has left B, and can still be caught at C.
+        assert_eq!(choices(&["B", "C"], &["X", "Y"], &[early])[0], ["C 12:14"]);
+        // A delay carries over to every stop after Meadowvale.
+        let late = predict(
+            "t1",
+            order,
+            ["12:03:00", "12:15:00", "12:26:00", "12:37:00"],
+        );
+        assert_eq!(
+            choices(&["B", "C"], &["X", "Y"], &[late]),
+            [vec!["B 12:15", "C 12:26"], vec!["X 12:47", "Y 12:57"]]
         );
     }
 

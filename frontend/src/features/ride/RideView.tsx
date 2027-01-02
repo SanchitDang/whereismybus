@@ -4,7 +4,7 @@ import { StopSide } from '../../components/StopSide';
 import type { RouteStop, TripResponse } from '../../types/api';
 import type { ActiveRide, Position } from '../../types/ui';
 import { busNumber } from '../../utils/live';
-import { metersBetween } from '../../utils/places';
+import { metersBetween, walkStart } from '../../utils/places';
 import { type RideState, arrivalAt, expectedAt, waitsAt } from '../../utils/ride';
 import { formatTime, minutesUntil } from '../../utils/time';
 import { Itinerary, expected, lastRide } from '../journeys/Itinerary';
@@ -45,6 +45,8 @@ export function RideView(props: Props) {
   const vehicle = trip?.vehicle ?? null;
   const changesNext = leg === 0 && journey.transfer === 'change_buses';
   const getOff = changesNext ? current.alight.stop : final.stop;
+
+  const walksFrom = walkStart(here, ride.ends?.from, journey.rides[0].board.stop);
 
   const atNext =
     phase.kind === 'riding' && phase.next !== null && here !== null
@@ -151,7 +153,9 @@ export function RideView(props: Props) {
         isUnderWay
         stops={stops}
         now={now}
-        here={phase.kind === 'waiting' && leg === 0 ? here : null}
+        here={phase.kind === 'waiting' && leg === 0 ? walksFrom : null}
+        hereLabel={walksFrom === here ? undefined : ride.ends?.from.label}
+        end={ride.ends?.to ?? null}
         marker={
           phase.kind === 'riding' && phase.next
             ? { leg, stopId: phase.next.id, isThere: atNext }

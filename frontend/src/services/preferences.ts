@@ -105,6 +105,8 @@ export function loadRecent(): Place[] {
 }
 
 export function saveRecent(place: Place) {
-  const others = loadRecent().filter((item) => item.stopIds[0] !== place.stopIds[0]);
+  // Many addresses share their nearest stop, so those go by name.
+  const nameOf = (item: Place) => (item.position ? item.label : item.stopIds[0]);
+  const others = loadRecent().filter((item) => nameOf(item) !== nameOf(place));
   write('route90.recent', JSON.stringify([place, ...others].slice(0, MOST_RECENT)));
 }

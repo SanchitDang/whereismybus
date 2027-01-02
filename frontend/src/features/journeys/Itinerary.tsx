@@ -4,7 +4,7 @@ import { Icon } from '../../components/Icon';
 import { RouteBadge } from '../../components/RouteBadge';
 import { StopSide } from '../../components/StopSide';
 import type { Call, Journey, Ride, RouteStop, TripResponse } from '../../types/api';
-import type { Position } from '../../types/ui';
+import type { Place, Position } from '../../types/ui';
 import { walkingUrl } from '../../utils/googleMaps';
 import { formatDistance, shortHeadsign } from '../../utils/live';
 import { metersBetween, walkTo } from '../../utils/places';
@@ -31,8 +31,12 @@ interface Props {
   isUnderWay: boolean;
   stops: RouteStop[];
   now: number;
-  /** Where this phone is, if known and not yet on the bus. */
+  /** Where the walk to the bus starts, if known and not yet on the bus. */
   here: Position | null;
+  /** What to call that. */
+  hereLabel?: string | undefined;
+  /** Where the trip ends, if that is not a stop. */
+  end?: Place | null;
   marker: Marker | null;
   /** Later journeys, to switch to. */
   others: Journey[];
@@ -43,7 +47,7 @@ interface Props {
 /** A journey from top to bottom, along a line in each bus's colour. */
 export function Itinerary(props: Props) {
   const { journey, trips, isUnderWay, stops, now, here, marker, others } = props;
-  const { onPick, onSelectStop } = props;
+  const { hereLabel, end, onPick, onSelectStop } = props;
   const legs = journey.rides.map((ride, index) => {
     const trip = trips[index] ?? null;
     const find = (id: string) => trip?.stops.findIndex((stop) => stop.id === id) ?? -1;
@@ -64,7 +68,7 @@ export function Itinerary(props: Props) {
 
   return (
     <ol className="itinerary">
-      {here && <Walk here={here} board={first.board} now={now} />}
+      {here && <Walk here={here} label={hereLabel} board={first.board} now={now} />}
       {legs.map(({ ride, board, alight, between }, leg) => (
         <li key={ride.tripId} className="leg" data-branch={ride.branch}>
           {leg === 0 ? (
@@ -135,6 +139,7 @@ export function Itinerary(props: Props) {
         </div>
         <time dateTime={expected(last.alight)}>{formatTime(expected(last.alight))}</time>
       </li>
+      {end?.position && <LastWalk label={end.label} to={end.position} alight={last.alight} />}
     </ol>
   );
 }
@@ -164,7 +169,15 @@ const StopButton = ({ name, id, onSelect }: StopButtonProps) => (
   </button>
 );
 
-function Walk({ here, board, now }: { here: Position; board: Call; now: number }) {
+interface WalkProps {
+  here: Position;
+  /** Missing when it is the phone that is there. */
+  label: string | undefined;
+  board: Call;
+  now: number;
+}
+
+function Walk({ here, label, board, now }: WalkProps) {
   const meters = metersBetween(here, board.stop);
   const minutes = walkTo(here, board.stop);
   if (minutes === null) return null;
@@ -173,7 +186,7 @@ function Walk({ here, board, now }: { here: Position; board: Call; now: number }
   return (
     <li className="walk">
       <span className="here-dot" />
-      <strong>Your location</strong>
+      <strong>{label ?? 'Your location'}</strong>
       <Icon name="walk" />
       <span>
         Walk about {minutes} min ({formatDistance(meters)})
@@ -187,13 +200,48 @@ function Walk({ here, board, now }: { here: Position; board: Call; now: number }
       </span>
       <a
         className="round"
-        href={walkingUrl(board.stop)}
+        href={walkingUrl(board.stop, label === undefined ? null : here)}
         target="_blank"
         rel="noreferrer"
         aria-label="Walking directions in Google Maps"
       >
         <Icon name="map" />
       </a>
+    </li>
+  );
+}
+
+interface LastWalkProps {
+  label: string;
+  to: Position;
+  alight: Call;
+}
+
+/** From the last stop to where the trip really ends. */
+function LastWalk({ label, to, alight }: LastWalkProps) {
+  const minutes = walkTo(alight.stop, to);
+  return (
+    <li className="walk last">
+      <span className="end-dot" />
+      <span>
+        {minutes === null
+          ? 'Right by the stop'
+          : `Walk about ${minutes} min (${formatDistance(metersBetween(alight.stop, to))})`}
+      </span>
+      <a
+        className="round"
+        href={walkingUrl(to, alight.stop)}
+        target="_blank"
+        rel="noreferrer"
+        aria-label="Walking directions from the stop in Google Maps"
+      >
+        <Icon name="map" />
+      </a>
+      <Icon name="walk" />
+      <strong>{label}</strong>
+      {minutes !== null && (
+        <span>Arrive about {formatTime(Date.parse(expected(alight)) + minutes * 60_000)}</span>
+      )}
     </li>
   );
 }

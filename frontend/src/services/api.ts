@@ -70,11 +70,16 @@ export const fetchJourneys = (
   from: string[],
   to: string[],
   limit: number | null,
+  withChoices: boolean,
   signal: AbortSignal,
 ) => {
   const ids = (stops: string[]) => stops.map(encodeURIComponent).join(',');
   const most = limit === null ? '' : `&limit=${limit}`;
-  return get<JourneysResponse>(`/api/v1/journeys?from=${ids(from)}&to=${ids(to)}${most}`, signal);
+  const choices = withChoices ? '&choices=true' : '';
+  return get<JourneysResponse>(
+    `/api/v1/journeys?from=${ids(from)}&to=${ids(to)}${most}${choices}`,
+    signal,
+  );
 };
 
 export const fetchTrip = (tripId: string, signal: AbortSignal) =>

@@ -9,7 +9,7 @@ A mobile-first live bus tracker, starting with MiWay Route 90 (Terragar-Copenhag
 ## Features
 
 - Full-screen live map, with stale positions clearly marked, under a panel that swipes up and down
-- Search for a trip by its pick-up and drop-off stops, or from where you are
+- Plan a trip between any two addresses, stops or spots on the map, or from where you are. The app finds the best stops and shows the walks
 - Follow a trip: stops left, the next stop and arrival times, noticing by itself when you are on the bus
 - Alerts, even with the phone locked: when to leave, if the bus runs early or late, and when to get off
 - Which side of the street each bus stops at
@@ -19,6 +19,7 @@ A mobile-first live bus tracker, starting with MiWay Route 90 (Terragar-Copenhag
 - Journeys across Meadowvale Town Centre that show when you can stay on the same bus
 - Arrival estimates, always shown beside the scheduled time
 - Saved places and your location, which never leave the device
+- Address search by [Photon](https://photon.komoot.io), which receives only what you type, with data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
 - Can be added to a phone's Home Screen, where it opens without a connection
 
 ## Stack

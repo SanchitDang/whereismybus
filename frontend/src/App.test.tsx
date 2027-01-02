@@ -2,10 +2,38 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { App } from './App';
+import type { Position } from './types/ui';
 import { NOON, departures, journeys, route, trip, vehicle, vehicles } from './test/fixtures';
 
-// The map needs a real browser to draw. The map is checked by eye instead.
-vi.mock('./map/RouteMap', () => ({ RouteMap: () => null }));
+// The map needs a real browser to draw. The map is checked by eye instead. This
+// one has a single spot to tap, about 30 m from Rosehurst Dr.
+vi.mock('./map/RouteMap', () => ({
+  RouteMap: ({ onPickSpot }: { onPickSpot: ((spot: Position) => void) | null }) =>
+    onPickSpot && (
+      <button
+        type="button"
+        onClick={() => {
+          onPickSpot({ latitude: 43.5703, longitude: -79.7601 });
+        }}
+      >
+        Spot
+      </button>
+    ),
+}));
+
+/** About 330 m north of Canberra Rd, and a place too far from any stop. */
+const addresses = {
+  features: [
+    {
+      geometry: { coordinates: [-79.7602, 43.6031] },
+      properties: { housenumber: '12', street: 'Example Way', city: 'Mississauga' },
+    },
+    {
+      geometry: { coordinates: [-79.6, 43.5] },
+      properties: { name: 'Example Hall', street: 'Far Rd', city: 'Mississauga' },
+    },
+  ],
+};
 
 let online: boolean;
 let requests: string[];
@@ -29,17 +57,19 @@ beforeEach(() => {
   vi.stubGlobal('fetch', (url: string) => {
     requests.push(url);
     if (!online) return Promise.reject(new TypeError('Failed to fetch'));
-    const body = url.endsWith('/routes/90')
-      ? route
-      : url.endsWith('/vehicles')
-        ? vehicles(buses)
-        : url.includes('/departures')
-          ? departures()
-          : url.includes('/journeys')
-            ? journeys()
-            : url.endsWith('/t1')
-              ? trip('t1', passed)
-              : trip('t2', null);
+    const body = url.startsWith('https://photon')
+      ? addresses
+      : url.endsWith('/routes/90')
+        ? route
+        : url.endsWith('/vehicles')
+          ? vehicles(buses)
+          : url.includes('/departures')
+            ? departures()
+            : url.includes('/journeys')
+              ? journeys()
+              : url.endsWith('/t1')
+                ? trip('t1', passed)
+                : trip('t2', null);
     return Promise.resolve(Response.json(body));
   });
 });
@@ -126,6 +156,59 @@ it('finds a trip between two searched stops, then follows the ride', async () =>
   expect(page()).not.toContain('stops left');
 });
 
+it('plans from a spot on the map to an address, without telling the server where', async () => {
+  await open();
+  press('Where to?');
+  fireEvent.change(screen.getByRole('textbox', { name: 'To' }), { target: { value: '12 exam' } });
+  expect(requests.join()).not.toContain('photon');
+  await pass(1);
+  expect(requests.filter((url) => url.includes('photon'))).toHaveLength(1);
+  expect(screen.getByRole('button', { name: /Example Hall/ })).toHaveProperty('disabled', true);
+  expect(page()).toContain('No Route 90 stop within 2.5 km');
+  press(/12 Example Way/);
+
+  press(/Choose on the map/);
+  expect(screen.getByRole('button', { name: 'Start here' })).toHaveProperty('disabled', true);
+  press('Spot');
+  expect(page()).toContain('Nearest stop: Rosehurst Dr, 30 m');
+  press('Start here');
+  await pass(0);
+
+  expect(page()).toContain('Spot on the map to 12 Example Way');
+  const ours = requests.filter((url) => !url.includes('photon')).join();
+  expect(ours).toContain('/api/v1/journeys?from=4531&to=2281,2208');
+  expect(ours).not.toMatch(/43\.|79\.|example/i);
+
+  press(/to 12:/);
+  await pass(0);
+  expect(page()).toContain('12 Example Way');
+  press('Start');
+  await pass(0);
+  press("I'm on the bus");
+  // The ride still leads to the address after the app was closed.
+  cleanup();
+  await open();
+  expect(page()).toContain('12 Example Way');
+
+  // It can be picked again without another search.
+  press('End');
+  press('Where to?');
+  expect(screen.getByRole('button', { name: /12 Example Way/ })).toBeDefined();
+});
+
+it('still finds stops when the address search is down', async () => {
+  await open();
+  const working = fetch;
+  vi.stubGlobal('fetch', (url: string) =>
+    url.startsWith('https://photon') ? Promise.reject(new TypeError('Failed')) : working(url),
+  );
+  press('Where to?');
+  fireEvent.change(screen.getByRole('textbox', { name: 'To' }), { target: { value: 'canberra' } });
+  await pass(1);
+  expect(page()).toContain("Address search isn't working right now.");
+  expect(screen.getByRole('button', { name: /^Canberra Rd/ })).toBeDefined();
+});
+
 it('counts stops for someone who is already on a bus', async () => {
   await open();
   press(/2458/);
@@ -157,7 +240,7 @@ it('never sends the location anywhere', async () => {
   type('To', 'canberra');
   await pass(0);
   expect(page()).toContain('Your location to Canberra Rd');
-  expect(requests).toContain('/api/v1/journeys?from=4531&to=2208,2281');
+  expect(requests).toContain('/api/v1/journeys?from=4531&to=2208,2281&limit=10&choices=true');
   expect(requests.join()).not.toMatch(/43\.57|79\.76/);
 });
 
