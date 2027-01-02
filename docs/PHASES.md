@@ -2,7 +2,7 @@
 
 This is the project's record of what is decided, done and next. Tick an item only when it is on `dev` and its checks pass. When a decision changes, update the table here and the relevant document in the same commit.
 
-**Current phase:** 9, Alerts
+**Current phase:** 10, Trips between any two places
 
 ## Decisions
 
@@ -31,6 +31,8 @@ This is the project's record of what is decided, done and next. Tick an item onl
 | Map | MapLibre with OpenFreeMap tiles, replacing Leaflet | Free, without keys or limits, and has a dark style |
 | Location | Used only on the device, and asked for after a tap | Nobody's movements reach the server. Alerts send the minutes to walk, never the place |
 | Alerts | Web Push from the server, kept in memory | A locked phone stops the app, so only the server can speak up. No database or secret is needed, but a restart ends them |
+| Address search | Photon, asked directly by the browser | Free, without keys, and allows searching while typing, which OpenStreetMap's own Nominatim forbids. Our server never sees an address |
+| Choosing stops for an address | The server lists every stop that would do, and the device picks | Keeps exact places on the device. In a test of 232 random trips, walks averaged 13 minutes instead of 21 |
 | Being onboard | Phone and bus must move together for 200 m, compared at the time of each bus report | Someone at a stop is close to buses too |
 | Matching predictions | By stop ID, not sequence number | MiWay's numbers shift after the wait at Meadowvale GO |
 | Database | None for now | No current need |
@@ -125,6 +127,13 @@ This is the project's record of what is decided, done and next. Tick an item onl
 - [x] Refresh button and the age of the times, on trips
 - [x] Later buses today, so that a reminder can be set further ahead
 - [ ] Release, then check on a real iPhone: permission, a locked phone and a real ride
+
+## Phase 10: Trips between any two places
+
+- [x] Start and end at an address or a spot on the map
+- [x] Find the best stops near each, and show the walks in the list, the steps and on the map
+- [ ] Release, then try it with real trips
+- [ ] Add other routes nearby
 
 ## Open items
 

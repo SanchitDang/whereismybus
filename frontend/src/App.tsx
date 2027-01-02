@@ -17,6 +17,7 @@ import { JourneyView } from './features/journeys/JourneyView';
 import { PlacesForm } from './features/journeys/PlacesForm';
 import { Trips } from './features/journeys/Trips';
 import { RideView } from './features/ride/RideView';
+import { PickSpot } from './features/search/PickSpot';
 import { type Draft, SearchView } from './features/search/SearchView';
 import { LocationDenied, Settings } from './features/settings/Settings';
 import { Departures } from './features/stops/Departures';
@@ -38,6 +39,7 @@ import type { Journey, TripResponse } from './types/api';
 import type {
   ActiveRide,
   BranchChoice,
+  Ends,
   Place,
   Position,
   Reminder,
@@ -47,7 +49,16 @@ import type {
 import { newId } from './utils/ids';
 import { canInstallOnApple } from './utils/install';
 import { agedVehicles, busNumber } from './utils/live';
-import { metersBetween, placeHere, placeOf, walkTo } from './utils/places';
+import {
+  metersBetween,
+  nearestStopText,
+  placeAt,
+  placeHere,
+  placeOf,
+  separate,
+  walkStart,
+  walkTo,
+} from './utils/places';
 import { type RideState, isLeft, rideState } from './utils/ride';
 
 const REFRESH_MS = 15_000;
@@ -76,6 +87,8 @@ export function App() {
   /** The first trip of the journey picked from the list. */
   const [picked, setPicked] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** Set while someone chooses a spot on the map for `draft.field`. */
+  const [picking, setPicking] = useState<{ draft: Draft; spot: Place | null } | null>(null);
   const [shown, setShown] = useState<Journey | null>(null);
   const [following, setFollowing] = useState(true);
   /** Counts presses of the location button. Each one moves the map again. */
@@ -189,6 +202,7 @@ export function App() {
   }, [places]);
   const isRiding = view.kind === 'ride';
   const isAway = ride !== null && !isRiding;
+  const plannedEnds = view.kind === 'journey' ? view : null;
   const canStart = view.kind === 'journey' && picked !== null && shown?.rides[0].tripId === picked;
   const focus = useMapFocus({
     view,
@@ -197,6 +211,7 @@ export function App() {
     bus,
     busTrip,
     journey: isRiding ? (ride?.journey ?? null) : planned,
+    ends: isRiding ? (ride?.ends ?? null) : plannedEnds,
     first: isRiding ? firstTrip.data : plannedFirst,
     second: isRiding ? secondTrip.data : plannedSecond,
     ride: isRiding ? state : null,
@@ -204,6 +219,7 @@ export function App() {
     located,
     now,
   });
+  const pickedField = picking?.draft.field ?? 'to';
   const rideBus = allVehicles.find((item) => item.id === rideBusId);
   const follow =
     following && located === 0 && isRiding && state?.phase.kind === 'riding'
@@ -218,31 +234,52 @@ export function App() {
   });
   const hasTrips = places.home.length > 0 && places.gym.length > 0;
 
-  const plan = (from: Place, to: Place) => {
+  /** Returns whether there can be a trip between the two. */
+  const plan = (from: Place, to: Place): boolean => {
+    const ends = separate({ from, to }, stops, route.data?.terminalStopId ?? null);
+    if (!ends) return false;
     setDraft(null);
     setShown(null);
     setPicked(null);
-    open({ kind: 'journey', from, to });
+    open({ kind: 'journey', ...ends });
+    return true;
+  };
+  const pickSpot = (position: Position) => {
+    const spot = placeAt(position, 'Spot on the map', nearestStopText(position, stops), stops);
+    setPicking((current) => current && { ...current, spot });
+  };
+  const applySpot = (spot: Place) => {
+    if (!picking) return;
+    const { from, to, field } = picking.draft;
+    setPicking(null);
+    const ends = field === 'from' ? { from: spot, to } : { from: from ?? here, to: spot };
+    if (ends.from && ends.to && plan(ends.from, ends.to)) return;
+    setDraft({ ...ends, field: field === 'from' ? 'to' : 'from' });
   };
   /** One tap to a saved place, from here if we know where that is. */
   const goTo = (name: 'home' | 'gym') => {
     const to = savedPlace(name);
     const other = savedPlace(name === 'home' ? 'gym' : 'home');
-    const nearby = here?.stopIds.filter((id) => !to.stopIds.includes(id)) ?? [];
-    if (here && nearby.length > 0) plan({ ...here, stopIds: nearby }, to);
-    else if (other.stopIds.length > 0) plan(other, to);
+    if (here && plan(here, to)) return;
+    if (other.stopIds.length > 0) plan(other, to);
     else setDraft({ from: null, to, field: 'from' });
   };
-  const begin = (journey: Journey, boarded: boolean, reminder: Reminder | undefined) => {
+  const begin = (
+    journey: Journey,
+    boarded: boolean,
+    reminder: Reminder | undefined,
+    ends: Ends | undefined,
+  ) => {
+    const { stop: boardAt } = journey.rides[0].board;
+    const origin = walkStart(phone, ends?.from, boardAt);
     setRide({
       journey,
+      ends,
       startedAt: now,
       boarded: [boarded, false],
       // The same ID, so that nothing is said twice.
       alertId: reminder?.id ?? newId(),
-      walkMinutes: boarded
-        ? null
-        : (reminder?.walkMinutes ?? (phone && walkTo(phone, journey.rides[0].board.stop))),
+      walkMinutes: boarded ? null : (reminder?.walkMinutes ?? (origin && walkTo(origin, boardAt))),
     });
     if (reminder) alerts.cancel(reminder.id);
     setFollowing(true);
@@ -250,23 +287,25 @@ export function App() {
     setSnap('half');
     setLocated(0);
   };
-  const start = (journey: Journey, boarded = false) => {
-    begin(journey, boarded, reminderFor(alerts.reminders, journey));
+  const start = (journey: Journey, ends?: Ends, boarded = false) => {
+    begin(journey, boarded, reminderFor(alerts.reminders, journey), ends);
     // Asking here, after a tap, is when it makes sense to someone.
     if (location.status === 'off') location.turnOn();
   };
-  const remind = async (journey: Journey) => {
+  const remind = async (journey: Journey, ends: Ends) => {
     const isOn = alerts.status === 'on' || (alerts.status === 'off' && (await alerts.turnOn()));
     setAskedForAlerts(!isOn);
     if (!isOn) return;
-    const walk = phone && walkTo(phone, journey.rides[0].board.stop);
-    alerts.remind(journey, walk ?? USUAL_WALK_MINUTES);
+    // A reminder is for later, when they will be where the trip starts.
+    const origin = ends.from.here ? phone : (ends.from.position ?? phone);
+    const walk = origin && walkTo(origin, journey.rides[0].board.stop);
+    alerts.remind(journey, walk ?? USUAL_WALK_MINUTES, ends);
   };
   // Tapping an alert leads to its trip, and "Leave now" starts it.
   if (tapped !== null) {
     setTapped(null);
     const reminder = alerts.reminders.find(({ id }) => id === tapped);
-    if (reminder) begin(reminder.journey, false, reminder);
+    if (reminder) begin(reminder.journey, false, reminder, reminder.ends);
     else if (ride && !isRiding) setViews([HOME, { kind: 'ride' }]);
   }
   const endRide = () => {
@@ -278,6 +317,13 @@ export function App() {
     const removing = others.length < places.favourites.length;
     updatePlaces({ ...places, favourites: removing ? others : [...others, id] });
   };
+
+  const spot = picking?.spot ?? null;
+  const pins = useMemo(
+    () =>
+      spot?.position ? [{ ...spot.position, kind: pickedField, label: spot.label }] : focus.pins,
+    [spot, pickedField, focus.pins],
+  );
 
   // Matches the heights of the dock's rows in styles.css.
   const dock = (canStart || isRiding ? 68 : 0) + (isAway ? 48 : 0);
@@ -293,6 +339,7 @@ export function App() {
       className="app"
       data-snap={snap}
       data-view={view.kind}
+      data-picking={picking !== null}
       style={{ '--peek': peek, '--dock': `${dock}px` } as CSSProperties}
     >
       <RouteMap
@@ -307,6 +354,8 @@ export function App() {
         highlightedShapeIds={focus.shapeIds}
         markedStops={focus.marked}
         stopsAhead={focus.ahead}
+        pins={pins}
+        walks={focus.walks}
         phone={phone}
         isDark={theme.isDark}
         camera={focus.camera}
@@ -314,8 +363,9 @@ export function App() {
         covered={covered}
         onSelect={open}
         onExplore={explore}
+        onPickSpot={picking ? pickSpot : null}
       />
-      {!isRiding && (
+      {!isRiding && !picking && (
         <TopBar
           trip={view.kind === 'journey' ? { from: view.from.label, to: view.to.label } : null}
           live={live}
@@ -371,6 +421,18 @@ export function App() {
         <Icon name="locate" />
       </button>
 
+      {picking && (
+        <PickSpot
+          field={picking.draft.field}
+          spot={picking.spot}
+          onUse={applySpot}
+          onCancel={() => {
+            setDraft(picking.draft);
+            setPicking(null);
+          }}
+        />
+      )}
+
       <Sheet snap={snap} onSnap={setSnap}>
         {location.status === 'denied' && !isRiding && <LocationDenied />}
         {location.status === 'unavailable' && (
@@ -380,7 +442,7 @@ export function App() {
         {location.status === 'denied' && isRiding && <LocationDenied />}
       </Sheet>
 
-      {dock > 0 && (
+      {dock > 0 && !picking && (
         <div className="dock">
           {canStart && (
             <div className="dock-actions">
@@ -388,14 +450,20 @@ export function App() {
                 type="button"
                 className="button primary"
                 onClick={() => {
-                  start(shown);
+                  start(shown, plannedEnds ?? undefined);
                 }}
               >
                 <Icon name="direction" />
                 Start
               </button>
               {!reminderFor(alerts.reminders, shown) && (
-                <button type="button" className="button" onClick={() => void remind(shown)}>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    if (plannedEnds) void remind(shown, plannedEnds);
+                  }}
+                >
                   <Icon name="bell" />
                   Remind me to leave
                 </button>
@@ -412,7 +480,12 @@ export function App() {
               }}
             >
               <RouteBadge ride={ride.journey.rides[state?.leg ?? 0] ?? ride.journey.rides[0]} />
-              <span>Your trip to {lastRide(ride.journey).alight.stop.name}</span>
+              <span>
+                Your trip to{' '}
+                {ride.ends?.to.position
+                  ? ride.ends.to.label
+                  : lastRide(ride.journey).alight.stop.name}
+              </span>
               <Icon name="next" />
             </button>
           )}
@@ -428,6 +501,10 @@ export function App() {
           here={here}
           onLocate={location.turnOn}
           onPlan={plan}
+          onPickOnMap={(next) => {
+            setDraft(null);
+            setPicking({ draft: next, spot: null });
+          }}
           onOpenStop={(id) => {
             setDraft(null);
             selectStop(id);
@@ -463,9 +540,7 @@ export function App() {
               }}
               onTo={() => {
                 const to = placeOf(stop, stops);
-                const nearby = here?.stopIds.filter((id) => !to.stopIds.includes(id)) ?? [];
-                if (here && nearby.length > 0) plan({ ...here, stopIds: nearby }, to);
-                else setDraft({ from: null, to, field: 'from' });
+                if (!here || !plan(here, to)) setDraft({ from: null, to, field: 'from' });
               }}
               onClose={close}
             />
@@ -474,7 +549,7 @@ export function App() {
       case 'journey':
         return (
           <JourneyView
-            key={[...view.from.stopIds, 'to', ...view.to.stopIds].join()}
+            key={JSON.stringify([view.from, view.to])}
             from={view.from}
             to={view.to}
             now={now}
@@ -568,7 +643,10 @@ export function App() {
       const alightAt = stops.find((item) => item.id === to.alight.stop.id);
       setRide(null);
       setViews([HOME]);
-      if (boardAt && alightAt) plan(placeOf(boardAt, stops), placeOf(alightAt, stops));
+      if (!boardAt || !alightAt) return;
+      // They are at the stop by now, but still going to the same place.
+      const goal = current.ends?.to.position ? current.ends.to : placeOf(alightAt, stops);
+      plan(placeOf(boardAt, stops), goal);
     };
     const button = (text: string, onClick: () => void, className = '') => (
       <button type="button" className={`button ${className}`} onClick={onClick}>
@@ -627,7 +705,7 @@ export function App() {
         now={now}
         isOnBoard={bus.id === busWithPhone}
         onRide={(journey) => {
-          start(journey, true);
+          start(journey, undefined, true);
         }}
         onSelectStop={selectStop}
         onClose={close}
@@ -661,7 +739,7 @@ export function App() {
                 alerts={alerts}
                 expected={null}
                 onStart={() => {
-                  start(reminder.journey);
+                  start(reminder.journey, reminder.ends);
                 }}
               />
             ))}

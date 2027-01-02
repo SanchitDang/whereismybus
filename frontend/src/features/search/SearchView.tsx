@@ -5,7 +5,8 @@ import { loadRecent, saveRecent } from '../../services/preferences';
 import type { SavedPlaces } from '../../services/savedPlaces';
 import type { RouteStop } from '../../types/api';
 import type { Place } from '../../types/ui';
-import { searchPlaces } from '../../utils/places';
+import { isSamePlace, nearestStopText, placeAt, searchPlaces } from '../../utils/places';
+import { useAddresses } from './useAddresses';
 
 export interface Draft {
   from: Place | null;
@@ -22,7 +23,10 @@ interface Props {
   /** Where the phone is, or `null` while that isn't known. */
   here: Place | null;
   onLocate: () => void;
-  onPlan: (from: Place, to: Place) => void;
+  /** Returns whether there can be a trip between the two. */
+  onPlan: (from: Place, to: Place) => boolean;
+  /** Choose the draft's `field` by tapping the map. */
+  onPickOnMap: (draft: Draft) => void;
   onOpenStop: (id: string) => void;
   onClose: () => void;
 }
@@ -30,16 +34,21 @@ interface Props {
 interface Suggestion {
   icon: IconName;
   place: Place;
+  /** Shown instead of the place's detail. */
+  note?: string;
 }
 
 /** Fills the screen while someone picks where to start and where to go. */
 export function SearchView(props: Props) {
-  const { stops, places, terminalStopId, here, onLocate, onPlan, onOpenStop, onClose } = props;
+  const { stops, places, terminalStopId, here } = props;
+  const { onLocate, onPlan, onPickOnMap, onOpenStop, onClose } = props;
   const [from, setFrom] = useState(props.draft.from);
   const [to, setTo] = useState(props.draft.to);
   const [field, setField] = useState(props.draft.field);
   const [text, setText] = useState('');
   const [recent] = useState(loadRecent);
+  const [isTooClose, setIsTooClose] = useState(false);
+  const found = useAddresses(text);
   const inputs = { from: useRef<HTMLInputElement>(null), to: useRef<HTMLInputElement>(null) };
   const [fromInput, toInput] = [inputs.from, inputs.to];
 
@@ -49,9 +58,12 @@ export function SearchView(props: Props) {
 
   // Someone who gives no start means where they are now.
   const start = from ?? here;
-  const samePlace = (a: Place | null, b: Place) =>
-    a !== null && a.stopIds.some((id) => b.stopIds.includes(id));
 
+  const submit = (nextFrom: Place, nextTo: Place) => {
+    const isPossible = onPlan(nextFrom, nextTo);
+    setIsTooClose(!isPossible);
+    return isPossible;
+  };
   const choose = (place: Place) => {
     const [nextFrom, nextTo] = field === 'from' ? [place, to] : [start, place];
     setText('');
@@ -60,13 +72,7 @@ export function SearchView(props: Props) {
     else setTo(place);
     const ready = nextFrom && nextTo && nextFrom.stopIds.length > 0;
     if (!ready) setField(nextTo ? 'from' : 'to');
-    // Two places close together share stops. Each stop belongs to the end that
-    // was picked by name, not to a location that merely lies near it.
-    else if (samePlace(nextFrom, nextTo)) {
-      const rest = nextFrom.stopIds.filter((id) => !nextTo.stopIds.includes(id));
-      if (nextFrom.here && rest.length > 0) onPlan({ ...nextFrom, stopIds: rest }, nextTo);
-      else setField('from');
-    } else onPlan(nextFrom, nextTo);
+    else if (!submit(nextFrom, nextTo)) setField(field === 'from' ? 'to' : 'from');
   };
 
   const saved: Suggestion[] = [
@@ -85,7 +91,7 @@ export function SearchView(props: Props) {
   const terminal: Suggestion[] = terminalStopId
     ? [
         {
-          icon: 'stop',
+          icon: 'bus',
           place: {
             label: 'Meadowvale Town Centre',
             detail: 'Where both branches meet',
@@ -104,18 +110,30 @@ export function SearchView(props: Props) {
   const other = field === 'from' ? to : from;
   // Only stops still on the route, as schedules change.
   const recents: Suggestion[] = recent
+    .map((place) =>
+      place.position ? placeAt(place.position, place.label, place.detail, stops) : place,
+    )
     .filter(({ stopIds }) => stops.some((stop) => stop.id === stopIds[0]))
-    .filter((place) => ![...saved, ...terminal].some((item) => samePlace(item.place, place)))
+    .filter((place) => ![...saved, ...terminal].some((item) => isSamePlace(item.place, place)))
     .map((place) => ({ icon: 'recent', place }));
   const isRecent = (place: Place) =>
-    text === '' && recents.some((item) => samePlace(item.place, place));
+    text === '' && recents.some((item) => isSamePlace(item.place, place));
   const suggestions = [
     ...[...saved, ...(text === '' ? recents : []), ...terminal].filter(matches),
     ...searchPlaces(text, stops)
       .filter((place) => terminalStopId === null || !place.stopIds.includes(terminalStopId))
       .filter((place) => !isRecent(place))
-      .map((place): Suggestion => ({ icon: 'stop', place })),
-  ].filter(({ place }) => !samePlace(other, place));
+      .map((place): Suggestion => ({ icon: 'bus', place })),
+    ...found.addresses.map((address): Suggestion => {
+      const place = placeAt(address, address.label, address.detail, stops);
+      const nearest = nearestStopText(address, stops);
+      return {
+        icon: 'pin',
+        place,
+        note: address.detail ? `${address.detail}. ${nearest}` : nearest,
+      };
+    }),
+  ].filter(({ place }) => !isSamePlace(other, place));
 
   const input = (name: 'from' | 'to', label: string, value: Place | null, hint: string) => (
     <label className="search-field" data-active={field === name}>
@@ -139,7 +157,7 @@ export function SearchView(props: Props) {
           setText(event.target.value);
         }}
         onKeyDown={(event) => {
-          const [first] = suggestions;
+          const first = suggestions.find(({ place }) => place.stopIds.length > 0);
           if (event.key === 'Enter' && text !== '' && first) choose(first.place);
           if (event.key === 'Escape') onClose();
         }}
@@ -165,13 +183,19 @@ export function SearchView(props: Props) {
             setFrom(to);
             setTo(start);
             setText('');
-            if (to && start && start.stopIds.length > 0) onPlan(to, start);
+            if (to && start && start.stopIds.length > 0) submit(to, start);
           }}
         >
           <Icon name="swap" />
         </button>
       </div>
       <ul className="suggestions">
+        {isTooClose && (
+          <li className="notice" role="alert">
+            <p className="notice-title">Those places are too close together</p>
+            <p>It&apos;s quicker to walk. Choose another place to take the bus.</p>
+          </li>
+        )}
         {field === 'from' && text === '' && (
           <li>
             <button
@@ -189,10 +213,27 @@ export function SearchView(props: Props) {
             </button>
           </li>
         )}
-        {suggestions.map(({ icon, place }) => (
-          <li key={`${place.label} ${place.stopIds.join()}`}>
+        {text === '' && (
+          <li>
             <button
               type="button"
+              onClick={() => {
+                onPickOnMap({ from, to, field });
+              }}
+            >
+              <Icon name="map" />
+              <span>
+                <strong>Choose on the map</strong>
+                <span>Tap any spot</span>
+              </span>
+            </button>
+          </li>
+        )}
+        {suggestions.map(({ icon, place, note }) => (
+          <li key={`${icon} ${place.label} ${place.detail} ${place.stopIds.join()}`}>
+            <button
+              type="button"
+              disabled={place.stopIds.length === 0}
               onClick={() => {
                 choose(place);
               }}
@@ -200,11 +241,12 @@ export function SearchView(props: Props) {
               <Icon name={icon} />
               <span>
                 <strong>{place.label}</strong>
-                <span>{place.detail}</span>
+                <span>{note ?? place.detail}</span>
               </span>
             </button>
-            {place.stopIds[0] &&
-              (icon === 'stop' || icon === 'recent') &&
+            {!place.position &&
+              place.stopIds[0] &&
+              (icon === 'bus' || icon === 'recent') &&
               place.stopIds[0] !== terminalStopId && (
                 <button
                   type="button"
@@ -219,14 +261,34 @@ export function SearchView(props: Props) {
               )}
           </li>
         ))}
-        {suggestions.length === 0 && (
+        {found.isLoading && (
+          <li className="notice" role="status">
+            <p>Looking for addresses…</p>
+          </li>
+        )}
+        {found.problem && (
+          <li className="notice" role="status">
+            <p>{found.problem} You can still choose a stop, or a spot on the map.</p>
+          </li>
+        )}
+        {suggestions.length === 0 && !found.isLoading && !found.problem && (
           <li className="notice">
-            <p className="notice-title">No Route 90 stop matches that</p>
+            <p className="notice-title">Nothing in Mississauga matches that</p>
             <p>
-              Try a street name or the number on the stop&apos;s sign. Addresses don&apos;t work.
+              Try an address, a place, or the number on a stop&apos;s sign. You can also choose a
+              spot on the map.
             </p>
           </li>
         )}
+        <li className="notice credit">
+          <p>
+            What you type is sent to Photon to find addresses. Your location never is. Data ©{' '}
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+              OpenStreetMap
+            </a>{' '}
+            contributors.
+          </p>
+        </li>
       </ul>
     </div>
   );

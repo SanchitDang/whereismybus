@@ -38,6 +38,8 @@ A place is therefore a **set** of stops:
 - **Getting off:** use the first matching stop on the trip.
 - **Boarding towards Meadowvale:** use the last matching stop, to avoid riding around the loop.
 
+For an address, up to 45 stops can be within a walk, and these two rules would pick needlessly distant ones. There, [the walks decide](ARCHITECTURE.md#trips-between-any-two-places).
+
 ## Same-bus transfers
 
 At Meadowvale, a bus usually continues on the other branch and passengers can stay onboard. To confirm it:

@@ -57,11 +57,19 @@ MapLibre draws free OpenFreeMap tiles, which need no key and have a light and a 
 
 ### Location and rides
 
-- The phone's location is asked for only after a tap. It is used on the device and never sent: a trip "from here" sends only the IDs of nearby stops, and alerts send only the minutes to walk.
+- The phone's location is asked for only after a tap. It is used on the device and never sent: a trip "from here" sends only the IDs of nearby stops, and alerts send only the minutes to walk. The same goes for addresses and spots chosen on the map, except that [Photon](#trips-between-any-two-places) sees the text typed into the search.
 - **Being onboard** is judged from both paths. A bus report is often half a minute old, so it is compared with where the phone was at that same moment. The phone is on the bus if at least two reports in a row match within 50 m plus the reading's accuracy, over 200 m or more. Standing beside a bus is not enough. It takes about a minute, and there is always a button for it.
 - `rideState` in `utils/ride.ts` turns the live trip into one phase: waiting, missed, riding or arrived. Stops left are counted only from live data. When the bus leaves the stop and the phone can't tell, the app asks.
 - `Itinerary` draws a journey both before and during the ride. Under way it takes its times from the live trips and marks where the traveller is.
 - The ride is kept in `localStorage` for up to three hours, because phones close apps in the background.
+
+### Trips between any two places
+
+- A trip can start and end at a stop, an address, a spot tapped on the map or the phone's location.
+- Addresses come from [Photon](https://photon.komoot.io), a free search of OpenStreetMap that needs no key. The browser asks it directly, after a pause in typing. It gets the text, and never the phone's location or the choice made. It promises no uptime, so stops and the map work without it.
+- `utils/places.ts` finds the stops within 800 m of a place. If there are none, it takes those up to 400 m beyond the nearest, within 2.5 km. A stop near both ends goes to the closer one.
+- The nearest stop isn't always best: on a loop, its bus may go the long way round. Only the server knows the times, and only the device knows the places. So with `choices=true` the server lists every stop that would do for each bus, and `utils/fit.ts` picks. It counts a minute of walking as three on the bus.
+- Walks are estimates from the straight line, drawn as dots, with a link to real walking directions.
 
 ### Alerts
 
@@ -127,7 +135,7 @@ Recent speed is not used. In a recording of 223 trips across the fleet, for stop
 | `GET /api/v1/routes/90` | Branches, shapes and stops. `heading` is the compass direction buses leave a stop in, or `null` if they differ |
 | `GET /api/v1/routes/90/vehicles` | Live buses with freshness |
 | `GET /api/v1/stops/{id}/departures?date=&limit=` | Departures for the rest of today, or the whole of `date`, with predictions and the matching bus |
-| `GET /api/v1/journeys?from=4531&to=2208,2281` | Journeys between sets of stops |
+| `GET /api/v1/journeys?from=4531&to=2208,2281` | Journeys between sets of up to 60 stops. `choices=true` adds `boardChoices` and `alightChoices`, every stop that would do, and keeps journeys that only the walks could rule out |
 | `GET /api/v1/trips/{id}` | Stop times for today or the next date it runs, with estimates, each stop's `status` and the bus now running it, and the same bus's trips before and after |
 | `GET /api/v1/alerts/key` | The key that a browser needs to subscribe |
 | `PUT /api/v1/alerts/{id}` | Sets or updates the alerts of one trip. The app makes up the ID |
@@ -192,5 +200,5 @@ The [deployment guide](DEPLOYMENT.md) has the steps. [PHASES.md](PHASES.md) show
 - While alerts are on, the server holds the trip's stops and times, the minutes to walk and the browser's push address. They stay in memory, are never logged, and are dropped when the trip ends.
 - No secrets are needed today. Any future secret belongs in the host's environment settings.
 - The app talks to the backend directly, not through Vercel, so one host fewer sees the stop IDs.
-- `frontend/vercel.json` sets a content security policy: scripts only from the app itself, and connections only to Render and the map.
+- `frontend/vercel.json` sets a content security policy: scripts only from the app itself, and connections only to Render, the map and the address search.
 - CORS allows only configured origins, and no public endpoint can force a schedule download.

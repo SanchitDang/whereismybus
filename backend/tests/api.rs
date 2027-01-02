@@ -297,6 +297,33 @@ async fn journeys_stay_onboard_at_meadowvale() {
 }
 
 #[tokio::test]
+async fn journeys_leave_the_choice_of_stop_to_the_app_if_asked() {
+    // A bus from A leaves later than the one from B and arrives just as soon,
+    // so B is worth it only to someone who lives there.
+    let path = "/api/v1/journeys?from=A,B&to=E";
+    let usual = get_json(thursday_noon, path).await;
+    assert_eq!(usual["journeys"].as_array().unwrap().len(), 1);
+    assert!(usual["journeys"][0]["rides"][0]["boardChoices"].is_null());
+
+    let body = get_json(thursday_noon, &format!("{path}&choices=true")).await;
+    let ids = |calls: &Value| -> Vec<String> {
+        calls
+            .as_array()
+            .unwrap_or_else(|| panic!("{body}"))
+            .iter()
+            .map(|call| call["stop"]["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let [stay, direct] = &body["journeys"].as_array().unwrap()[..] else {
+        panic!("{body}");
+    };
+    assert_eq!(stay["transfer"], "stay_onboard");
+    assert_eq!(ids(&stay["rides"][0]["boardChoices"]), ["A", "B"]);
+    assert_eq!(ids(&stay["rides"][1]["alightChoices"]), ["E"]);
+    assert_eq!(ids(&direct["rides"][0]["boardChoices"]), ["A"]);
+}
+
+#[tokio::test]
 async fn journeys_treat_meadowvale_as_one_place() {
     // A is where buses leave, and C is where they arrive.
     for path in ["from=B&to=A", "from=C&to=B"] {
@@ -333,7 +360,7 @@ async fn bad_requests_get_a_clear_error() {
         ("/api/v1/journeys?from=B&to=B,E", 400, "INVALID_QUERY"),
         ("/api/v1/journeys?from=A&to=C", 400, "INVALID_QUERY"),
         (
-            "/api/v1/journeys?from=B&to=E,E,E,E,E,E,E",
+            &format!("/api/v1/journeys?from=B&to=E{}", ",E".repeat(60)),
             400,
             "INVALID_QUERY",
         ),

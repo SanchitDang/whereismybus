@@ -19,8 +19,10 @@ import {
   busButton,
   directionImage,
   drawBus,
+  type Pin,
   labelElement,
   phoneElement,
+  pinElement,
 } from './markers';
 import { lightenNight } from './nightColors';
 
@@ -51,6 +53,10 @@ interface Props {
   markedStops: ReadonlyMap<string, string | null>;
   /** When given, only these stops stand out: the ones left on a ride. */
   stopsAhead: ReadonlySet<string> | null;
+  /** Places that aren't stops. */
+  pins: readonly Pin[];
+  /** Ways to walk, as straight lines: the real paths aren't known. */
+  walks: readonly (readonly [Position, Position])[];
   phone: Fix | null;
   isDark: boolean;
   camera: Camera | null;
@@ -60,6 +66,8 @@ interface Props {
   onSelect: (selection: Selection) => void;
   /** Someone moved the map by hand. */
   onExplore: () => void;
+  /** When given, a tap anywhere chooses that spot and nothing else. */
+  onPickSpot: ((spot: Position) => void) | null;
 }
 
 const MEADOWVALE: [number, number] = [-79.7705, 43.5865];
@@ -95,18 +103,19 @@ const collection = (features: Feature[]): FeatureCollection => ({
 export function RouteMap(props: Props) {
   const { route, vehicles, branch, selection, highlightedShapeIds, markedStops, stopsAhead } =
     props;
-  const { phone, isDark, camera, follow, covered, onSelect, onExplore } = props;
+  const { pins, walks, phone, isDark, camera, follow, covered } = props;
+  const { onSelect, onExplore, onPickSpot } = props;
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<GlMap | null>(null);
   const busMarkers = useRef(new Map<string, Marker>());
   const phoneMarker = useRef<Marker | null>(null);
   /** Counts loaded styles. A new style starts without our lines and stops. */
   const [drawn, setDrawn] = useState(0);
-  const latest = useRef({ onSelect, onExplore, covered });
+  const latest = useRef({ onSelect, onExplore, onPickSpot, covered });
 
   useEffect(() => {
-    latest.current = { onSelect, onExplore, covered };
-  }, [onSelect, onExplore, covered]);
+    latest.current = { onSelect, onExplore, onPickSpot, covered };
+  }, [onSelect, onExplore, onPickSpot, covered]);
 
   useEffect(() => {
     if (!container.current) return;
@@ -126,7 +135,11 @@ export function RouteMap(props: Props) {
     map.addControl(new AttributionControl({ compact: false }), 'bottom-left');
     mapRef.current = map;
 
-    map.on('click', ({ point }) => {
+    map.on('click', ({ point, lngLat }) => {
+      if (latest.current.onPickSpot) {
+        latest.current.onPickSpot({ latitude: lngLat.lat, longitude: lngLat.lng });
+        return;
+      }
       if (!map.getLayer('stops')) return;
       // Small dots still react to a finger that lands near them.
       const REACH = 14;
@@ -297,7 +310,9 @@ export function RouteMap(props: Props) {
       let marker = markers.get(vehicle.id);
       if (!marker) {
         const button = busButton(() => {
-          latest.current.onSelect({ kind: 'bus', id: vehicle.id });
+          if (latest.current.onPickSpot === null) {
+            latest.current.onSelect({ kind: 'bus', id: vehicle.id });
+          }
         });
         marker = new Marker({ element: button });
         markers.set(vehicle.id, marker);
@@ -318,6 +333,27 @@ export function RouteMap(props: Props) {
     phoneMarker.current ??= new Marker({ element: phoneElement() });
     phoneMarker.current.setLngLat(at(phone)).addTo(map);
   }, [phone]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const markers = pins.map((pin) =>
+      new Marker({ element: pinElement(pin), anchor: 'bottom' }).setLngLat(at(pin)).addTo(map),
+    );
+    return () => {
+      markers.forEach((marker) => marker.remove());
+    };
+  }, [pins]);
+
+  useEffect(() => {
+    if (drawn === 0) return;
+    const lines = walks.map((ends): Feature => ({
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: ends.map(at) },
+      properties: {},
+    }));
+    void mapRef.current?.getSource<GeoJSONSource>('walks')?.setData(collection(lines));
+  }, [walks, drawn]);
 
   // Move only when something new is chosen, never on a refresh: that would pull
   // the map away from someone who is exploring it.
@@ -367,6 +403,7 @@ function addLayers(map: GlMap, isDark: boolean) {
   const empty = { type: 'geojson' as const, data: collection([]) };
   map.addSource('lines', empty);
   map.addSource('stops', empty);
+  map.addSource('walks', empty);
   map.addLayer({
     id: 'lines',
     type: 'line',
@@ -376,6 +413,18 @@ function addLayers(map: GlMap, isDark: boolean) {
       'line-color': ['get', 'color'],
       'line-width': ['get', 'width'],
       'line-opacity': ['get', 'opacity'],
+    },
+  });
+  map.addLayer({
+    id: 'walks',
+    type: 'line',
+    source: 'walks',
+    layout: { 'line-cap': 'round' },
+    paint: {
+      'line-color': isDark ? '#8ab4f8' : '#1a73e8',
+      'line-width': 5,
+      // Dots, as a walk has no line of its own.
+      'line-dasharray': [0, 1.8],
     },
   });
   map.addLayer({

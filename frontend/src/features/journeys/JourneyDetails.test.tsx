@@ -111,6 +111,30 @@ it('lists the options and cancelled buses', () => {
   expect(shown).toContain('In 18 min from Rosehurst Dr (scheduled)');
 });
 
+it('counts the walks at both ends, and says when a bus is out of reach', () => {
+  // About 330 m and 1.1 km from the stops.
+  const place = (label: string, latitude: number) => ({
+    label,
+    detail: '',
+    stopIds: ['4531'],
+    position: { latitude, longitude: -79.76 },
+  });
+  const list = (now: number) =>
+    render(
+      <JourneyOptions
+        response={journeys()}
+        now={now}
+        ends={{ from: place('Start', 43.583), to: place('End', 43.59) }}
+        onPick={nothing}
+      />,
+    ).container.textContent;
+  const shown = list(NOON);
+  expect(shown).toContain('51min12:12 p.m. to 1:03 p.m.');
+  expect(shown).toContain('Walk 6 min to the stop, 19 min at the end');
+  expect(shown).not.toContain('You may not make this bus');
+  expect(list(NOON + 14 * 60_000)).toContain('You may not make this bus');
+});
+
 it('says when buses run again', () => {
   const shown = options({ journeys: [], serviceStatus: 'no_service' });
   expect(shown).toContain('No service from this stop today');

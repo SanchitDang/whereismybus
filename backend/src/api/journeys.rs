@@ -23,7 +23,8 @@ use crate::{
 
 const DEFAULT_LIMIT: usize = 3;
 const MAX_LIMIT: usize = 20;
-const MAX_STOPS: usize = 6;
+/// Up to 45 stops of Route 90 are within a walk of one place.
+const MAX_STOPS: usize = 60;
 
 #[derive(Deserialize)]
 pub struct JourneysQuery {
@@ -31,6 +32,10 @@ pub struct JourneysQuery {
     from: String,
     to: String,
     limit: Option<usize>,
+    /// Asks for every stop that would do, and for journeys that are worth it
+    /// only to someone who lives nearer to their stops.
+    #[serde(default)]
+    choices: bool,
 }
 
 #[derive(Serialize)]
@@ -71,6 +76,13 @@ struct RideResponse {
     vehicle: Option<BusSummary>,
     board: CallResponse,
     alight: CallResponse,
+    /// Every stop of the starting place where this bus can be caught, on the
+    /// first ride. Empty unless asked for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    board_choices: Vec<CallResponse>,
+    /// The same for getting off, on the last ride.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    alight_choices: Vec<CallResponse>,
 }
 
 #[derive(Serialize)]
@@ -121,6 +133,9 @@ pub async fn journeys(
     };
     // Yesterday's last buses can run past midnight.
     let mut plan = planner.plan(today.pred_opt().into_iter().chain([today]));
+    if !query.choices {
+        plan.drop_pointless();
+    }
     // Near the end of the day only cancelled buses may be left, so show them.
     let listed_until = plan
         .journeys
@@ -147,7 +162,7 @@ pub async fn journeys(
         journeys: plan
             .journeys
             .iter()
-            .map(|journey| describe(&estimator, journey))
+            .map(|journey| describe(&planner, journey, query.choices))
             .collect::<Option<_>>()
             .unwrap_or_default(),
     };
@@ -165,7 +180,18 @@ fn stop_ids(schedule: &Schedule, text: &str) -> Result<Vec<StopId>, ApiError> {
     Ok(ids)
 }
 
-fn describe(estimator: &Estimator<'_>, journey: &Journey<'_>) -> Option<JourneyResponse> {
+fn describe<'a>(
+    planner: &Planner<'a>,
+    journey: &Journey<'a>,
+    with_choices: bool,
+) -> Option<JourneyResponse> {
+    let estimator = planner.estimator;
+    let choices = |calls: Vec<Call<'_>>| -> Option<Vec<CallResponse>> {
+        calls
+            .iter()
+            .map(|call| describe_call(estimator.schedule, call, estimator.now))
+            .collect()
+    };
     let first = describe_ride(estimator, &journey.first)?;
     let (transfer, second) = match &journey.onward {
         Onward::None => (Transfer::None, None),
@@ -175,6 +201,10 @@ fn describe(estimator: &Estimator<'_>, journey: &Journey<'_>) -> Option<JourneyR
     let mut rides = vec![first];
     if let Some(ride) = second {
         rides.push(describe_ride(estimator, ride)?);
+    }
+    if with_choices {
+        rides.first_mut()?.board_choices = choices(planner.boarding_choices(journey))?;
+        rides.last_mut()?.alight_choices = choices(planner.alighting_choices(journey))?;
     }
     Some(JourneyResponse { transfer, rides })
 }
@@ -188,6 +218,8 @@ fn describe_ride(estimator: &Estimator<'_>, ride: &Ride<'_>) -> Option<RideRespo
         vehicle: BusSummary::on(estimator, visit.trip, visit.service_date),
         board: describe_call(estimator.schedule, &ride.board, estimator.now)?,
         alight: describe_call(estimator.schedule, &ride.alight, estimator.now)?,
+        board_choices: Vec::new(),
+        alight_choices: Vec::new(),
     })
 }
 
